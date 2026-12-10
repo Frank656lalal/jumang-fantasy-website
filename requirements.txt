@@ -1,0 +1,4 @@
+pandas==2.2.3
+pyarrow==26.0.1
+duckdb==2.0.1
+tzdata==2026.6

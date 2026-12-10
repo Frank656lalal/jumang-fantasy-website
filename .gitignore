@@ -1,0 +1,68 @@
+# =====================================================================
+# 巨蟒橄榄球范特西联盟 (JFFL) — Git 忽略规则
+# =====================================================================
+
+# --- 密钥与环境配置（最高优先级，绝不提交）---------------------------
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+credentials*.json
+secrets*.json
+
+# --- Python 工具链缓存 ------------------------------------------------
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+
+# --- Node 依赖与缓存 --------------------------------------------------
+node_modules/
+.npm/
+*.tsbuildinfo
+
+# --- 本地运行产生的缓存与中间数据 ------------------------------------
+_pbp_cache/
+_pbp_work/
+_build-history/
+.build-state.json
+*.duckdb
+*.duckdb.wal
+*.duckdb.tmp
+*.bak
+
+# --- 历史备份与调试产物 -----------------------------------------------
+_backup_*/
+_dbg_*
+_probe_*
+_verify_*
+_shot_*
+_measure_*
+*.bak_*
+*.baseline.css
+
+# --- 历史部署包与预览截图（发布产物，不作为源码管理）-----------------
+JFFL_W13_腾讯云部署包_*.zip
+Jumang_fantasy_ForChatGPT.zip
+Jumang_fantasy_核心分析包_*.zip
+ChatGPT基线包_*.zip
+ChatGPT源码包_*.zip
+preview-fusion*.zip
+周报长图_*.png
+页脚声明_*.png
+新版_*预览.png
+皮肤_*预览.png
+简洁版_*预览.png
+覆盖率*组*预览.png
+
+# --- 系统与编辑器 -----------------------------------------------------
+.DS_Store
+Thumbs.db
+*.swp
+.idea/
+.vscode/
