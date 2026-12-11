@@ -2,7 +2,7 @@ import hashlib, json, os, sys, zipfile
 from datetime import datetime, timezone, timedelta
 
 SITE = r"D:\Work Buddy\workbuddy work space\范特西网页\preview-fusion"
-OUT = r"D:\Work Buddy\workbuddy work space\范特西网页\JFFL_W13_腾讯云部署包_20261210_页脚声明.zip"
+OUT = r"D:\Work Buddy\workbuddy work space\范特西网页\JFFL_W14_腾讯云部署包_20261211_下载直链.zip"
 
 FILES = """app.js
 build-info.json

@@ -176,8 +176,13 @@ def group_of(slot_id):
     return 'starter'
 
 
-def build_roster_entry(pid, entry, player, base, week):
-    """用 ESPN 数据生成单个 roster 条目，缺失字段回退基线。"""
+def build_roster_entry(pid, entry, player, base, week, cross_week=False):
+    """用 ESPN 数据生成单个 roster 条目，缺失字段回退基线。
+
+    跨周开新周（cross_week=True）时，上一周的实际分与得分明细不得带入：
+    新周尚未开赛，ESPN 未提供本周实际分块，此时应清零而非回退基线。
+    预计分仍按新周分块更新，无分块时才回退基线。
+    """
     actual = pick_stat(player, week, 0)
     proj = pick_stat(player, week, 1)
     slot_id = entry.get('lineupSlotId')
@@ -188,8 +193,12 @@ def build_roster_entry(pid, entry, player, base, week):
         contributions = (clean_contributions(actual.get('appliedStats'))
                          or base.get('scoringContributions') or {})
     else:
-        points = base.get('points')
-        contributions = base.get('scoringContributions') or {}
+        # 没有本周实际分块时，实际分必须是 null（未开赛 / 尚无实际数据）。
+        # 不能回退基线（会把上周实际分带进新周），也不能写 0（会让前端把
+        # “未开赛”误判为“已完赛得 0 分”）。前端约定：points=null 时得分栏
+        # 显示预计分并标灰，赛后同步拿到实际分块后由 ESPN 实得分覆盖。
+        points = None
+        contributions = {}
 
     if proj and proj.get('appliedTotal') is not None:
         projected = round10(proj.get('appliedTotal'))
@@ -222,7 +231,7 @@ def build_roster_entry(pid, entry, player, base, week):
     }
 
 
-def build_roster(espn_team, baseline_team, week):
+def build_roster(espn_team, baseline_team, week, cross_week=False):
     """保持基线 roster 顺序（前端与长图依赖该顺序），ESPN 新球员追加到末尾。"""
     entries = ((espn_team.get('roster') or {}).get('entries') or [])
     parsed = []  # [(pid, entry, player)]
@@ -242,20 +251,33 @@ def build_roster(espn_team, baseline_team, week):
         seen.add(pid)
         if pid in by_id:
             entry, player = by_id[pid]
-            out.append(build_roster_entry(pid, entry, player, base, week))
+            out.append(build_roster_entry(pid, entry, player, base, week, cross_week))
         else:
-            out.append(copy.deepcopy(base))  # ESPN 本次未返回，保留基线
+            kept = copy.deepcopy(base)  # ESPN 本次未返回，保留阵容等基线字段
+            # 无本周分块即无本周实际分，不保留任何历史实际分（含跨周重跑）。
+            # 用 null 表示“未开赛”，供前端显示灰色预计分。
+            kept['points'] = None
+            kept['scoringContributions'] = {}
+            # 幽灵首发修复（2026-12-11）：ESPN 本次阵容中已不存在的基线球员，
+            # 若仍标记 starter，会占据 slotDuel/slot 槽位，导致逐槽位对阵显示
+            # 已离队球员（如阿基 FLEX 显示 Josh Cameron 而非 RJ Harvey）。
+            # 将其降级为 bench（slotId=20），保留数据但不再占用首发槽位。
+            if group_of(kept.get('slotId')) == 'starter':
+                kept['slotId'] = 20
+                kept['slot'] = SLOT_MAP.get(20, 'BENCH')
+                kept['group'] = 'bench'
+            out.append(kept)
     for pid, entry, player in parsed:
         if pid in seen:
             continue
         seen.add(pid)
-        out.append(build_roster_entry(pid, entry, player, {}, week))
+        out.append(build_roster_entry(pid, entry, player, {}, week, cross_week))
     return out
 
 
 # ---------------------------------------------------------------- teams
 
-def build_teams(payload, baseline, week):
+def build_teams(payload, baseline, week, cross_week=False):
     espn_by_id = {t.get('id'): t for t in (payload.get('teams') or [])}
     out = []
     for base_team in baseline.get('teams') or []:
@@ -286,9 +308,16 @@ def build_teams(payload, baseline, week):
                 }
             if src.get('playoffSeed') is not None:
                 team['rank'] = src['playoffSeed']
-            roster = build_roster(src, base_team, week)
+            roster = build_roster(src, base_team, week, cross_week)
             # ESPN 尚未为本周放出阵容时（A 检查点常见）沿用上一版，避免红黑榜被清空
-            team['roster'] = roster if roster else (base_team.get('roster') or [])
+            if roster:
+                team['roster'] = roster
+            else:
+                kept_roster = copy.deepcopy(base_team.get('roster') or [])
+                for r in kept_roster:
+                    r['points'] = None
+                    r['scoringContributions'] = {}
+                team['roster'] = kept_roster
         out.append(team)
     return out
 
@@ -604,7 +633,7 @@ def build_matchups(payload, baseline, week, verdicts=None, cross_week=False):
 
 def build_league(payload, baseline, week, checkpoint, verdicts=None, cross_week=False):
     now = datetime.now(timezone.utc)
-    teams = build_teams(payload, baseline, week)
+    teams = build_teams(payload, baseline, week, cross_week)
     matchups = build_matchups(payload, baseline, week, verdicts, cross_week)
     settings = payload.get('settings') or {}
     status = payload.get('status') or {}
@@ -823,9 +852,15 @@ def sync_friend_report(payload, league, payload_path, root, dry_run=False):
         result['reason'] = 'unreadable: %s' % e
         return result
     week, season = league.get('week'), league.get('season')
-    if report.get('week') != week or report.get('season') != season:
+    # 跨周兼容修复（2026-12-11）：允许战报周次落后于 league（league 已开新周、
+    # 战报仍停上一周），以便用新周归档重算红黑榜，解开“旧周次永不重算”的死锁。
+    # 仍拦截：赛季不一致、或战报周次超前于 league（防止回退/错配）。
+    report_week = report.get('week')
+    if report.get('season') != season or (
+            isinstance(report_week, int) and isinstance(week, int) and report_week > week):
         result['reason'] = 'week/season mismatch'
         return result
+    week_advanced = report_week != week
     md = report.get('markdown') or ''
     start, end = md.find('## 3.'), md.find('## 4.')
     if start < 0 or end <= start:
@@ -864,6 +899,13 @@ def sync_friend_report(payload, league, payload_path, root, dry_run=False):
 
     if not rows:
         result['reason'] = 'no starter rows'
+        return result
+    # 时序规则（用户 2026-12-11 明确）：周四新周开始后的第一次刷新，比赛尚未进行，
+    # ESPN 只有预计分而没有实战分，此时不生成红黑榜，前端与长图继续显示占位。
+    # 若所有首发球员的实战分均为 0（或缺失），同样视为“赛前”，保持 SKIP 不写盘，
+    # 避免生成一份全是 Bust 的空榜冒充本周数据。周五赛后刷新即可正常重算。
+    if not any(abs(r['actual']) > 1e-9 for r in rows):
+        result['reason'] = 'no actual stats yet (week start / Thursday)'
         return result
     boom = sorted((r for r in rows if r['delta'] > 0),
                   key=lambda r: (-r['delta'], r['name']))[:5]
@@ -906,11 +948,17 @@ def sync_friend_report(payload, league, payload_path, root, dry_run=False):
         return result
     if dry_run:
         result.update({'status': 'DRY_RUN', 'sourceAsOf': source_as_of, 'players': len(rows),
-                       'boom': [r['name'] for r in boom], 'bust': [r['name'] for r in bust]})
+                       'boom': [r['name'] for r in boom], 'bust': [r['name'] for r in bust],
+                       'weekAdvanced': week_advanced})
         return result
     report['markdown'] = new_md
     report['sourceAsOf'] = source_as_of
     report['computedAt'] = datetime.now(timezone.utc).isoformat()
+    # 跨周重算成功后推进 week/season，使 build-info.json 的 week 与 league 对齐；
+    # 仅在真正算出新周红黑榜后才推进，避免“字段已=新周但内容仍是旧周”的假同步。
+    if week_advanced:
+        report['week'] = week
+        report['season'] = season
     atomic_write(report_path, json.dumps(report, ensure_ascii=False, indent=2) + '\n')
     result.update({'status': 'BUILT', 'sourceAsOf': source_as_of, 'players': len(rows),
                    'boom': [r['name'] for r in boom], 'bust': [r['name'] for r in bust]})

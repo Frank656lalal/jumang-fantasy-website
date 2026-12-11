@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "season": 2026,
+  "source": "NFL 官方赛程（nfl.com）+ CBS Sports / FantasyPros 交叉核对",
+  "checkedAt": "2026-12-07",
+  "note": "NFL 常规赛每周轮空球队。前端按 league.week 取对应周，给该队球员标注「轮空」。此文件与 ESPN 快照解耦，换周只需更新 weeks 中对应项。",
+  "weeks": {
+    "5": ["CAR", "KC"],
+    "6": ["CIN", "DET", "MIA", "MIN"],
+    "7": ["BUF", "JAX", "LAC", "WSH"],
+    "8": ["HOU", "NO", "NYG", "SF"],
+    "9": ["PIT", "TEN"],
+    "10": ["CHI", "DEN", "PHI", "TB"],
+    "11": ["ATL", "CLE", "GB", "LAR", "NE", "SEA"],
+    "12": [],
+    "13": ["BAL", "IND", "LV", "NYJ"],
+    "14": ["ARI", "DAL"],
+    "15": [],
+    "16": [],
+    "17": [],
+    "18": []
+  }
+}
