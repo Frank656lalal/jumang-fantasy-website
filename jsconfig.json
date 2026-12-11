@@ -1,0 +1,25 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "CommonJS",
+    "moduleResolution": "node",
+    "allowJs": true,
+    "checkJs": true,
+    "noEmit": true,
+    "strictNullChecks": false,
+    "types": ["node"],
+    "lib": ["ES2022", "DOM", "DOM.Iterable"]
+  },
+  "include": [
+    "types/**/*.d.ts",
+    "preview-fusion/*.cjs"
+  ],
+  "exclude": [
+    "node_modules",
+    ".venv",
+    "venv",
+    "_reference",
+    "preview-fusion/assets",
+    "preview-fusion/data"
+  ]
+}

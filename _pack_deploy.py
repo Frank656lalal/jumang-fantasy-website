@@ -1,8 +1,13 @@
-import hashlib, json, os, sys, zipfile
-from datetime import datetime, timezone, timedelta
+import argparse
+import hashlib
+import json
+import os
+import sys
+import zipfile
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
-SITE = r"D:\Work Buddy\workbuddy work space\范特西网页\preview-fusion"
-OUT = r"D:\Work Buddy\workbuddy work space\范特西网页\JFFL_W14_腾讯云部署包_20261211_下载直链.zip"
+BJT = timezone(timedelta(hours=8))
 
 FILES = """app.js
 build-info.json
@@ -23,48 +28,93 @@ win-trend.js
 
 DIRS = ["assets", "data"]
 
-def collect():
-    rel = []
-    for f in FILES:
-        rel.append(f)
+
+def default_out_path(root: Path, site: Path) -> Path:
+    week = None
+    league_path = site / "data" / "league.json"
+    if league_path.is_file():
+        try:
+            week = json.loads(league_path.read_text(encoding="utf-8")).get("week")
+        except Exception:
+            week = None
+    week_tag = f"W{week}" if isinstance(week, int) else "W0"
+    stamp = datetime.now(BJT).strftime("%Y%m%d")
+    return root / f"JFFL_{week_tag}_腾讯云部署包_{stamp}.zip"
+
+
+def collect(site: Path):
+    rel: list[str] = list(FILES)
     for d in DIRS:
-        base = os.path.join(SITE, d)
-        for root, _, names in os.walk(base):
+        base = site / d
+        for root_dir, _, names in os.walk(base):
             for n in sorted(names):
-                full = os.path.join(root, n)
-                rel.append(os.path.relpath(full, SITE).replace("\\", "/"))
+                full = Path(root_dir) / n
+                rel.append(full.relative_to(site).as_posix())
     return sorted(set(rel))
 
-def main():
-    rel = collect()
-    missing = [r for r in rel if not os.path.isfile(os.path.join(SITE, r))]
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description="生成腾讯云部署包 zip")
+    ap.add_argument("--root", help="项目根目录（默认脚本所在目录）")
+    ap.add_argument("--out", help="输出 zip 路径")
+    args = ap.parse_args(argv)
+
+    root = Path(args.root).resolve() if args.root else Path(__file__).resolve().parent
+    site = root / "preview-fusion"
+    out = Path(args.out).resolve() if args.out else default_out_path(root, site)
+
+    rel = collect(site)
+    missing = [r for r in rel if not (site / r).is_file()]
     if missing:
-        print("MISSING:", missing); sys.exit(1)
+        print("MISSING:", missing)
+        sys.exit(1)
+
     # 拒绝任何 Cookie / 凭据泄露
     bad = []
     for r in rel:
         if r.lower().endswith((".json", ".js", ".html", ".css", ".txt", ".py", ".env")):
-            with open(os.path.join(SITE, r), "rb") as fh:
-                b = fh.read()
+            b = (site / r).read_bytes()
             for pat in (b"espn_s2", b"SWID=", b"cookie", b"Cookie"):
                 if pat in b:
                     bad.append(f"{r}:{pat.decode()}")
     if bad:
-        print("CREDENTIAL_RISK:", bad); sys.exit(2)
-    if os.path.exists(OUT):
-        os.remove(OUT)
-    with zipfile.ZipFile(OUT, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
+        print("CREDENTIAL_RISK:", bad)
+        sys.exit(2)
+
+    if out.exists():
+        out.unlink()
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED, compresslevel=9) as z:
         for r in rel:
-            z.write(os.path.join(SITE, r), r)
-    h = hashlib.sha256(open(OUT, "rb").read()).hexdigest()
-    size = os.path.getsize(OUT)
-    with zipfile.ZipFile(OUT) as z:
+            z.write(site / r, r)
+    h = hashlib.sha256(out.read_bytes()).hexdigest()
+    size = out.stat().st_size
+    with zipfile.ZipFile(out) as z:
         names = z.namelist()
         crc_ok = z.testzip() is None
-    print(json.dumps({"entries": len(names), "bytes": size, "sha256": h,
-                      "crc_ok": crc_ok, "out": os.path.basename(OUT)}, ensure_ascii=False))
-    for key in ("index.html", "pbp-chart.js", "fusion.js", "data/pbp-snapshot.json",
-                "data/pbp-manifest.json", "skin-friend.css", "skin-classic.css", "周报长图.png"):
+    print(
+        json.dumps(
+            {
+                "entries": len(names),
+                "bytes": size,
+                "sha256": h,
+                "crc_ok": crc_ok,
+                "out": out.name,
+            },
+            ensure_ascii=False,
+        )
+    )
+    for key in (
+        "index.html",
+        "pbp-chart.js",
+        "fusion.js",
+        "data/pbp-snapshot.json",
+        "data/pbp-manifest.json",
+        "skin-friend.css",
+        "skin-classic.css",
+        "周报长图.png",
+    ):
         print("  ", "OK " if key in names else "MISS", key)
 
-main()
+
+if __name__ == "__main__":
+    main()

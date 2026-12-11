@@ -47,7 +47,7 @@ _measure_*
 *.baseline.css
 
 # --- 历史部署包与预览截图（发布产物，不作为源码管理）-----------------
-JFFL_W13_腾讯云部署包_*.zip
+JFFL_W*_腾讯云部署包_*.zip
 Jumang_fantasy_ForChatGPT.zip
 Jumang_fantasy_核心分析包_*.zip
 ChatGPT基线包_*.zip

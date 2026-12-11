@@ -1,0 +1,16 @@
+declare const league: any;
+declare const matches: any[];
+declare const byId: (id: any) => any;
+declare const esc: (v: any) => string;
+declare const stamp: (v: any) => string;
+declare const slotDuel: (h: any, a: any) => string;
+declare const JFFLPbpChart: any;
+declare const JFFLFusion: any;
+declare const JFFLMatchCard: any;
+declare const JFFLPlayoffs: any;
+declare const JFFLSeatStatus: any;
+declare const JFFLWinTrend: any;
+declare const JFFLWeekly: any;
+declare const JFFLDualSync: any;
+declare const JFFLSkin: string;
+declare const JFFLSkinSet: (s: string) => void;

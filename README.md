@@ -29,7 +29,14 @@ JFFL-Fantasy-Web/
 ├── _pack_deploy.py              生成腾讯云部署 zip
 ├── _s5_check/pbp_export.py      NFLverse parquet → 胜率曲线的确定性导出器
 ├── espn_raw/                    ESPN 原始响应存档（最近一次）
-├── requirements.txt             Python 依赖
+├── AGENTS.md                    跨平台开发与 Agent 工程约束
+├── pyproject.toml               Python 项目元数据、Ruff 与 Pyright 配置
+├── eslint.config.mjs            JS / CJS 静态检查规则（ESLint Flat Config）
+├── .prettierrc.json             JS / CJS 代码格式化配置
+├── jsconfig.json                JS 类型检查配置（TypeScript checkJs）
+├── types/globals.d.ts           浏览器页面全局声明（供长图脚本类型检查）
+├── requirements.txt             Python 运行时依赖
+├── package.json                 Node 依赖与开发脚本（长图生成与静态门禁）
 ├── .env.example                 环境变量清单（需设置的密钥）
 └── COLLABORATION.md             协作与权限说明（含如何授予协作者权限）
 ```
@@ -41,8 +48,8 @@ JFFL-Fantasy-Web/
 ### 2.1 仅预览网页（无需密钥）
 
 ```bash
-cd preview-fusion
-python -m http.server 8765 --bind 127.0.0.1
+python3 -m http.server 8765 --bind 127.0.0.1 --directory preview-fusion
+# 或使用 npm script：npm run preview
 # 浏览器打开 http://127.0.0.1:8765/
 ```
 
@@ -50,38 +57,45 @@ python -m http.server 8765 --bind 127.0.0.1
 
 ### 2.2 同步最新 ESPN 数据（需要凭据）
 
-**凭据**：私有联盟需要两个 Cookie 值，作为**运行环境级环境变量**提供：
-
-- `ESPN_SWID`
-- `ESPN_S2`
-
-详见 `.env.example`。脚本不会自动加载 `.env`，也不会打印、写入或缓存这些值。
+**凭据**：私有联盟需要两个 Cookie 值（`ESPN_SWID`、`ESPN_S2`）。运行环境变量优先级最高（兼容 Windows / WorkBuddy 用户级环境变量）；若未预先导出且项目根目录存在 `.env`（复制 `.env.example` 修改），`fetch_espn_auto.py` 会在启动时自动读取兜底，不会打印、写入或缓存这些值。
 
 ```bash
-# 0. 安装依赖
-pip install -r requirements.txt
+# 0. 初始化本地 Python 虚拟环境与 Node 依赖（macOS / Linux；Windows 将 .venv/bin 换为 .venv\Scripts）
+python3.13 -m venv .venv
+.venv/bin/pip install -r requirements.txt
+.venv/bin/pip install "ruff>=0.9.0" "pyright>=1.1.390"  # 可选：本地 lint 与类型检查
+npm install
 
-# 1. 自检凭据（只报状态，不显示值）
-python fetch_espn_auto.py --check-credentials
+# 1. 自检凭据（只报状态，不显示值）与放行逻辑自检
+.venv/bin/python fetch_espn_auto.py --check-credentials
+.venv/bin/python release_check.py --self-test
 
 # 2. 在检查点窗口抓取 ESPN 原始响应
-python fetch_espn_auto.py --root . --season 2026 --week 13
+.venv/bin/python fetch_espn_auto.py --root . --season 2026 --week 14
 
 # 3. 转换为 league.json 并重算模型 / 红黑榜
-python build_league_from_raw.py --root . --checkpoint <A|B|C|D|E|F>
-python odds_model.py --root .
+.venv/bin/python build_league_from_raw.py --root . --checkpoint <A|B|C|D|E|F>
+.venv/bin/python odds_model.py --root .
 
 # 4. 刷新 PBP / 逐档曲线快照（需要网络下载 nflverse parquet）
-python pbp_refresh.py --root . --season 2026 --week 13
+.venv/bin/python pbp_refresh.py --root . --season 2026 --week 14
 
-# 5. 重建周报长图
-node preview-fusion/build-long.cjs --root preview-fusion --force
+# 5. 重建周报长图（干跑校验 / 正式生成）
+node preview-fusion/build-long.cjs --root=. --dry-run
+node preview-fusion/build-long.cjs --root=. --force
 
 # 6. 生成部署包
-python _pack_deploy.py
+.venv/bin/python _pack_deploy.py
 ```
 
-发布前建议运行 `python release_check.py` 做一致性校验。
+发布前建议运行 `.venv/bin/python release_check.py` 做一致性校验。
+
+### 2.3 代码检查与格式化（提交前门禁）
+
+```bash
+# 一键跑通 Python（Ruff + Pyright）、JS（ESLint + Prettier + tsc）、放行自检与长图干跑
+npm run check:all
+```
 
 ---
 
@@ -110,3 +124,44 @@ python _pack_deploy.py
 ## 5. 协作
 
 如何把协作者加入仓库并授予权限，见 [COLLABORATION.md](COLLABORATION.md)。
+
+### 5.1 双分支开发与发布机制（`dev` / `prod`）
+
+为保证线上稳定并降低调试排查成本，仓库采用 **`dev`（开发） + `prod`（生产稳定）** 双分支隔离：
+
+| 分支 | 定位 | 操作规则 |
+| --- | --- | --- |
+| `prod` | 生产稳定分支（部署与定时同步默认跟踪此分支；初始与上游 `main` 一致） | 只接受已验证的 `dev → prod` 合并，不直接提交未测试代码 |
+| `dev` | 日常开发与重构分支 | 所有代码改动、离线门禁校验（`npm run check:all`）与本地复现均在此完成 |
+
+**标准发版与一键回滚流程**：
+
+1. **发版合并**：开发在 `dev` 完成并全部校验通过后，由开发者通知在 GitHub 发起 **`dev` → `prod`** Pull Request，选择 **Create a merge commit** 合并，使每次上线对应一个独立合并节点。
+2. **一键回滚**：若合并到 `prod` 后线上或定时任务出现异常，无需自行 debug，直接在 GitHub 对应 PR 页面点击 **Revert** 生成回滚 PR 并合并；或在本地执行：
+   ```bash
+   git checkout prod
+   git revert -m 1 HEAD
+   git push origin prod
+   ```
+   即可立即回退至上一个稳定版本。
+3. **首次启用提示**：仓库管理员在 GitHub 上推送 `prod` 与 `dev` 后，可将仓库默认分支设置为 `prod`（或保持 `main` 与 `prod` 同步过渡）。
+
+---
+
+## 6. 重构与演进路线图
+
+核心原则：**向下兼容现有 Windows / WorkBuddy 调用契约，同时让底层架构彻底去平台化，向 Linux / 容器化与易扩展演进。**
+
+- [x] **Task 1：跨平台底座、双分支协作规范与静态检查门禁**
+  - 建立 `dev` / `prod` 双分支开发发版与一键回滚机制，新增团队规范 [AGENTS.md](AGENTS.md)
+  - 完善 `requirements.txt`（补齐 `requests`）与根目录 `package.json` / `package-lock.json`（`puppeteer-core`、`sharp`）
+  - `fetch_espn_auto.py` 支持「进程环境变量优先 + 根目录 `.env` 自动兜底」
+  - 移除 `preview-fusion/longreport.cjs` 与 `_pack_deploy.py` 的 Windows 硬编码路径，支持跨平台探测与 `--root` / `--out` 覆盖；修复 `release_check.py --self-test` 跨周兼容
+  - 接入 Python（`ruff` + `pyright`）与 JS（`ESLint` + `Prettier` + `jsconfig.json`/`tsc`）门禁与 `npm run check:all`，完成存量 `.py` / `.js` / `.cjs` 代码格式化展开
+- [ ] **Task 2：离线回归测试与自动化门禁**
+  - 基于脱敏离线 fixture 补齐 `release_check`、`build_league_from_raw`、`odds_model`、`pbp_refresh` 与前端关键模块的单测/快照回归，保障后续重构不改变计算与输出语义
+- [ ] **Task 3：共享核心抽离与模块分层**
+  - 抽取公共工具（原子写盘、配置加载、槽位/位置映射、`SYNC_RESULT` 结构化输出），消除 `build_league_from_raw.py` 与 `pbp_refresh.py` 的重复逻辑
+  - 保持根目录 CLI 入口、参数、退出码与输出契约 100% 兼容
+- [ ] **Task 4：Linux / 容器化部署与自动化调度就绪**
+  - 提供无宿主平台绑定的统一运行入口与 Linux/容器化（Docker / Cron / CI）运行方案，支撑后续多联盟与服务化扩展
