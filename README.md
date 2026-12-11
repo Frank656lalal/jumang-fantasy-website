@@ -28,6 +28,7 @@ JFFL-Fantasy-Web/
 ├── release_check.py             发布前一致性校验
 ├── _pack_deploy.py              生成腾讯云部署 zip
 ├── _s5_check/pbp_export.py      NFLverse parquet → 胜率曲线的确定性导出器
+├── tests/                       离线单元测试与回归套件（Python unittest + Node test）
 ├── espn_raw/                    ESPN 原始响应存档（最近一次）
 ├── AGENTS.md                    跨平台开发与 Agent 工程约束
 ├── pyproject.toml               Python 项目元数据、Ruff 与 Pyright 配置
@@ -90,10 +91,14 @@ node preview-fusion/build-long.cjs --root=. --force
 
 发布前建议运行 `.venv/bin/python release_check.py` 做一致性校验。
 
-### 2.3 代码检查与格式化（提交前门禁）
+### 2.3 代码检查、格式化与回归测试（提交前门禁）
 
 ```bash
-# 一键跑通 Python（Ruff + Pyright）、JS（ESLint + Prettier + tsc）、放行自检与长图干跑
+# 单独运行 Python / 前端离线单测
+npm run test:py
+npm run test:js
+
+# 一键跑通 Python（Ruff + Pyright）、JS（ESLint + Prettier + tsc）、单测、放行自检与长图干跑
 npm run check:all
 ```
 
@@ -158,8 +163,9 @@ npm run check:all
   - `fetch_espn_auto.py` 支持「进程环境变量优先 + 根目录 `.env` 自动兜底」
   - 移除 `preview-fusion/longreport.cjs` 与 `_pack_deploy.py` 的 Windows 硬编码路径，支持跨平台探测与 `--root` / `--out` 覆盖；修复 `release_check.py --self-test` 跨周兼容
   - 接入 Python（`ruff` + `pyright`）与 JS（`ESLint` + `Prettier` + `jsconfig.json`/`tsc`）门禁与 `npm run check:all`，完成存量 `.py` / `.js` / `.cjs` 代码格式化展开
-- [ ] **Task 2：离线回归测试与自动化门禁**
-  - 基于脱敏离线 fixture 补齐 `release_check`、`build_league_from_raw`、`odds_model`、`pbp_refresh` 与前端关键模块的单测/快照回归，保障后续重构不改变计算与输出语义
+- [x] **Task 2：离线回归测试与自动化门禁**
+  - 基于脱敏离线 fixture 补齐 `fetch_espn_auto`、`release_check`、`build_league_from_raw`、`odds_model`、`_pack_deploy`（Python `unittest`）与 `seat-status`、`weekly-report`、`fusion`、`dual-sync`、`pbp-chart` 及数据快照校验（Node `node --test`）
+  - 接入 `npm run test:py` / `npm run test:js` 并纳入 `npm run check:all` 一键提交前门禁
 - [ ] **Task 3：共享核心抽离与模块分层**
   - 抽取公共工具（原子写盘、配置加载、槽位/位置映射、`SYNC_RESULT` 结构化输出），消除 `build_league_from_raw.py` 与 `pbp_refresh.py` 的重复逻辑
   - 保持根目录 CLI 入口、参数、退出码与输出契约 100% 兼容

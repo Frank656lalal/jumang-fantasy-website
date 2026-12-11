@@ -12,10 +12,12 @@
     "lint:py": ".venv/bin/ruff check .",
     "format:py:check": ".venv/bin/ruff format --check .",
     "typecheck:py": ".venv/bin/pyright",
-    "lint:js": "eslint \"preview-fusion/*.js\" \"preview-fusion/*.cjs\"",
-    "format:js:check": "prettier --check \"preview-fusion/*.js\" \"preview-fusion/*.cjs\"",
+    "lint:js": "eslint \"preview-fusion/*.js\" \"preview-fusion/*.cjs\" \"tests/frontend/*.mjs\"",
+    "format:js:check": "prettier --check \"preview-fusion/*.js\" \"preview-fusion/*.cjs\" \"tests/frontend/*.mjs\"",
     "typecheck:js": "tsc -p jsconfig.json --noEmit",
-    "check:all": "npm run lint:py && npm run format:py:check && npm run typecheck:py && npm run lint:js && npm run format:js:check && npm run typecheck:js && npm run check:release && npm run build:long:dry"
+    "test:py": ".venv/bin/python -m unittest discover -s tests -v",
+    "test:js": "node --test tests/frontend/*.test.mjs",
+    "check:all": "npm run lint:py && npm run format:py:check && npm run typecheck:py && npm run lint:js && npm run format:js:check && npm run typecheck:js && npm run test:py && npm run test:js && npm run check:release && npm run build:long:dry"
   },
   "dependencies": {
     "puppeteer-core": "^24.0.0",
