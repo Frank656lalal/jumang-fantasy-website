@@ -14,103 +14,199 @@
  */
 const puppeteer = require('puppeteer-core');
 const sharp = require('sharp');
+const fs = require('fs');
 const path = require('path');
 
-const OUT = process.argv.find(a => a.startsWith('--out='))?.slice(6)
-  || 'D:/Work Buddy/workbuddy work space/范特西网页/preview-fusion/周报长图.png';
-const URL = process.argv.find(a => a.startsWith('--url='))?.slice(6) || 'http://localhost:8088/';
-const CAPTURE_W = Number(process.argv.find(a => a.startsWith('--width='))?.slice(8)) || 1020; // CSS 宽
-const SCALE = Number(process.argv.find(a => a.startsWith('--ratio='))?.slice(8)) || 2;       // devicePixelRatio
+const OUT =
+  process.argv.find((a) => a.startsWith('--out='))?.slice(6) ||
+  path.join(__dirname, '周报长图.png');
+const URL = process.argv.find((a) => a.startsWith('--url='))?.slice(6) || 'http://localhost:8088/';
+const CAPTURE_W = Number(process.argv.find((a) => a.startsWith('--width='))?.slice(8)) || 1020; // CSS 宽
+const SCALE = Number(process.argv.find((a) => a.startsWith('--ratio='))?.slice(8)) || 2; // devicePixelRatio
 const CHUNK_CSS = 3000; // 每块截图最大 CSS 高（浏览器原生截图无上限，但分块更稳）
-const MARGIN = 36;      // 整图四周留白（CSS px），内容等比缩小让出空间
+const MARGIN = 36; // 整图四周留白（CSS px），内容等比缩小让出空间
+
+function resolveChromePath() {
+  if (process.env.CHROME_PATH) return process.env.CHROME_PATH;
+  const candidatesByPlatform = {
+    darwin: [
+      '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',
+      '/Applications/Chromium.app/Contents/MacOS/Chromium',
+      '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge',
+    ],
+    win32: [
+      'C:/Program Files/Google/Chrome/Application/chrome.exe',
+      'C:/Program Files (x86)/Google/Chrome/Application/chrome.exe',
+      'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
+    ],
+    linux: [
+      '/usr/bin/google-chrome',
+      '/usr/bin/google-chrome-stable',
+      '/usr/bin/chromium',
+      '/usr/bin/chromium-browser',
+    ],
+  };
+  const candidates = candidatesByPlatform[process.platform] || [];
+  const found = candidates.find((p) => fs.existsSync(p));
+  if (!found) {
+    throw new Error(
+      '未找到 Chrome/Chromium 可执行文件，请安装 Chrome 或设置 CHROME_PATH 环境变量。'
+    );
+  }
+  return found;
+}
 
 async function main() {
-  const chrome = process.env.CHROME_PATH || 'C:/Program Files/Google/Chrome/Application/chrome.exe';
+  const chrome = resolveChromePath();
   const browser = await puppeteer.launch({
-    executablePath: chrome, headless: 'new',
+    executablePath: chrome,
+    headless: true,
     args: ['--no-sandbox', '--disable-gpu', '--force-device-scale-factor=' + SCALE],
   });
   const page = await browser.newPage();
   await page.setViewport({ width: CAPTURE_W, height: 900, deviceScaleFactor: SCALE });
   await page.goto(URL, { waitUntil: 'domcontentloaded', timeout: 30000 });
-  await new Promise(r => setTimeout(r, 3000)); // 等页面脚本渲染组件
+  await new Promise((r) => setTimeout(r, 3000)); // 等页面脚本渲染组件
 
   // 1. 构建长图容器：克隆页面真实组件，zoom 等比缩放到内容宽（CAPTURE_W - 2*MARGIN）
-  const info = await page.evaluate(async (CAPTURE_W, MARGIN) => {
-    const CONTENT_W = CAPTURE_W - 2 * MARGIN;
-    const body = document.createElement('div');
-    body.id = 'lr-page';
-    body.style.cssText = 'width:' + CAPTURE_W + 'px;background:#0f172a;position:absolute;left:0;top:0;z-index:99999;';
-    const season = (typeof league !== 'undefined' && league && league.season) || 2026;
-    const week = (typeof league !== 'undefined' && league && league.week) || 13;
-    // 表头：顶部页眉（Logo + 联盟名称，左对齐），下方「每周战报」+ 具体周次（左对齐），两段之间留较大间距。
-    const header = document.createElement('div');
-    header.className = 'lr-header';
-    header.innerHTML = `<div class="lr-header-main"><img class="lr-header-logo" src="assets/jffl-logo.webp" alt="巨蟒橄榄球范特西联盟"><div class="lr-header-brand"><strong>巨蟒橄榄球范特西联盟</strong><span>JFFL · EST. 2026</span></div></div><div class="lr-report-title"><strong>每周战报</strong><span>第 ${week} 周</span></div>`;
-    body.appendChild(header);
-    const sec = (t, el) => {
-      const d = document.createElement('div'); d.className = 'lr-block';
-      if (t) { const h = document.createElement('h2'); h.textContent = t; d.appendChild(h); }
-      if (el) d.appendChild(el);
-      return d;
-    };
-    // 1) 积分榜（表格用 width:100% 填充容器，不额外 zoom）——用户要求：积分榜第一
-    const rank = document.querySelector('#standings .ranking-wrap table.standings-table');
-    if (rank) { const c = rank.cloneNode(true); c.style.width = '100%'; c.style.zoom = '1'; c.style.margin = '0'; body.appendChild(sec('🏆 联赛积分榜与季后赛形势', c)); }
-    // 2) 对局推演大盘（参考图：4 个对局框一行，需等比缩放）——用户要求：推演大盘第二
-    const grid = document.querySelector('#matches');
-    if (grid) {
-      const gc = document.createElement('div'); gc.className = 'match-grid'; gc.style.gridTemplateColumns = 'repeat(4,minmax(0,1fr))';
-      Array.from(grid.querySelectorAll('.match-card')).forEach(card => gc.appendChild(card.cloneNode(true)));
-      const k = CONTENT_W / gc.scrollWidth; gc.style.zoom = String(k); gc.style.margin = '0';
-      body.appendChild(sec('⚔️ 本周所有对局推演大盘', gc));
-    }
-    // 3) 红黑榜（表格用 width:100% 填充容器，不额外 zoom；加 lr-rb 类以便长图样式命中）
-    const rb = document.querySelector('#red-black-host .weekly-markdown');
-    const rbTitle = '💥 本周首发红黑榜：超水平发挥 (Boom) vs 数据大缩水 (Bust)';
-    if (rb && rb.querySelector('table')) { const t = rb.querySelector('table'); const c = t.cloneNode(true); c.classList.add('lr-rb'); c.style.width = '100%'; c.style.zoom = '1'; c.style.margin = '0'; body.appendChild(sec(rbTitle, c)); }
-    else {
-      // 无战报数据时保留红黑榜区块，写明等待同步，避免整块空间消失。
-      const ph = document.createElement('div');
-      ph.className = 'lr-rb lr-wait';
-      ph.style.cssText = 'width:100%;padding:22px 24px;background:#162036;border:1px solid #334155;border-radius:10px;color:#a8b7cc;font-size:16px;line-height:1.8';
-      ph.textContent = '本周比赛尚未开始。比赛结束后并完成数据同步后，这里会自动加载首发球员红黑榜数据。';
-      body.appendChild(sec(rbTitle, ph));
-    }
-    // 4) 各对局 PBP 曲线 + 逐槽位对决（标题用球队图标+比分，替代"对局 #97"）
-    const ids = Array.from(document.querySelectorAll('#matches .match-card')).map(c => Number(c.dataset.match));
-    for (const id of ids) {
-      const m = matches.find(x => x.id === id); if (!m) continue;
-      const h = byId(m.sides.home.teamId), a = m.sides.away && byId(m.sides.away.teamId);
-      const s = document.createElement('div');
-      // 标题：客队图标 客队分 vs 主队分 主队图标
-      const scoreOf = side => (m.sides[side]?.points != null) ? Number(m.sides[side].points).toFixed(1) : '—';
-      const logoImg = t => t?.logo ? `<img class="lr-mlogo" src="${t.logo}" alt="${t.abbrev||''}" width="34" height="34">` : `<span class="lr-mlogo-ph">${(t?.abbrev||'').slice(0,2)}</span>`;
-      const title = document.createElement('h2');
-      title.className = 'lr-match-title';
-      title.innerHTML = `<span class="lr-side">${logoImg(a)}<b>${esc(a?.name||'客队')}</b></span><span class="lr-score">${scoreOf('away')} <i>vs</i> ${scoreOf('home')}</span><span class="lr-side"><b>${esc(h?.name||'主队')}</b>${logoImg(h)}</span>`;
-      s.appendChild(title);
-      const disp = JFFLPbpChart.displayMatch(m, league);
-      const pbpHtml = JFFLPbpChart.render(disp, stamp);
-      if (pbpHtml) { const hd = document.createElement('div'); hd.innerHTML = pbpHtml; const el = hd.firstElementChild; if (el) { el.hidden = false; el.querySelectorAll('details').forEach(d => { d.open = true; const sm = d.querySelector(':scope > summary'); if (sm) sm.textContent = '关键胜率跃变事件（完整记录）'; }); s.appendChild(el); } }
-      else {
-        // 无逐档曲线时保留该对局的空间，写明等待同步。
-        const hd = document.createElement('div'); hd.innerHTML = JFFLPbpChart.placeholder();
-        const el = hd.firstElementChild; if (el) { el.hidden = false; s.appendChild(el); }
+  const info = await page.evaluate(
+    async (CAPTURE_W, MARGIN) => {
+      const CONTENT_W = CAPTURE_W - 2 * MARGIN;
+      const body = document.createElement('div');
+      body.id = 'lr-page';
+      body.style.cssText =
+        'width:' +
+        CAPTURE_W +
+        'px;background:#0f172a;position:absolute;left:0;top:0;z-index:99999;';
+      const _season = (typeof league !== 'undefined' && league && league.season) || 2026;
+      const week = (typeof league !== 'undefined' && league && league.week) || 13;
+      // 表头：顶部页眉（Logo + 联盟名称，左对齐），下方「每周战报」+ 具体周次（左对齐），两段之间留较大间距。
+      const header = document.createElement('div');
+      header.className = 'lr-header';
+      header.innerHTML = `<div class="lr-header-main"><img class="lr-header-logo" src="assets/jffl-logo.webp" alt="巨蟒橄榄球范特西联盟"><div class="lr-header-brand"><strong>巨蟒橄榄球范特西联盟</strong><span>JFFL · EST. 2026</span></div></div><div class="lr-report-title"><strong>每周战报</strong><span>第 ${week} 周</span></div>`;
+      body.appendChild(header);
+      const sec = (t, el) => {
+        const d = document.createElement('div');
+        d.className = 'lr-block';
+        if (t) {
+          const h = document.createElement('h2');
+          h.textContent = t;
+          d.appendChild(h);
+        }
+        if (el) d.appendChild(el);
+        return d;
+      };
+      // 1) 积分榜（表格用 width:100% 填充容器，不额外 zoom）——用户要求：积分榜第一
+      const rank = document.querySelector('#standings .ranking-wrap table.standings-table');
+      if (rank) {
+        const c = /** @type {HTMLElement} */ (rank.cloneNode(true));
+        c.style.width = '100%';
+        c.style.zoom = '1';
+        c.style.margin = '0';
+        body.appendChild(sec('🏆 联赛积分榜与季后赛形势', c));
       }
-      const sdHtml = slotDuel(h, a);
-      if (sdHtml) { const hd = document.createElement('div'); hd.innerHTML = sdHtml; const el = hd.firstElementChild; if (el) { el.hidden = false; s.appendChild(el); } }
-      body.appendChild(s);
-    }
-    // 表尾：官网二维码，扫码直达 https://jumangfantasyfootball.cn/
-    const footer = document.createElement('div');
-    footer.className = 'lr-footer';
-    footer.innerHTML = `<img class="lr-footer-qr" src="assets/jffl-qrcode.png" alt="巨蟒范特西官网二维码"><div class="lr-footer-copy"><strong>扫码访问巨蟒范特西官网</strong><span>jumangfantasyfootball.cn</span></div>`;
-    body.appendChild(footer);
-    document.body.appendChild(body);
-    // —— 注入压缩样式（只在长图副本内生效，不改原页面）——
-    const style = document.createElement('style');
-    style.textContent = `
+      // 2) 对局推演大盘（参考图：4 个对局框一行，需等比缩放）——用户要求：推演大盘第二
+      const grid = document.querySelector('#matches');
+      if (grid) {
+        const gc = document.createElement('div');
+        gc.className = 'match-grid';
+        gc.style.gridTemplateColumns = 'repeat(4,minmax(0,1fr))';
+        Array.from(grid.querySelectorAll('.match-card')).forEach((card) =>
+          gc.appendChild(card.cloneNode(true))
+        );
+        const k = CONTENT_W / gc.scrollWidth;
+        gc.style.zoom = String(k);
+        gc.style.margin = '0';
+        body.appendChild(sec('⚔️ 本周所有对局推演大盘', gc));
+      }
+      // 3) 红黑榜（表格用 width:100% 填充容器，不额外 zoom；加 lr-rb 类以便长图样式命中）
+      const rb = document.querySelector('#red-black-host .weekly-markdown');
+      const rbTitle = '💥 本周首发红黑榜：超水平发挥 (Boom) vs 数据大缩水 (Bust)';
+      if (rb && rb.querySelector('table')) {
+        const t = rb.querySelector('table');
+        const c = /** @type {HTMLElement} */ (t.cloneNode(true));
+        c.classList.add('lr-rb');
+        c.style.width = '100%';
+        c.style.zoom = '1';
+        c.style.margin = '0';
+        body.appendChild(sec(rbTitle, c));
+      } else {
+        // 无战报数据时保留红黑榜区块，写明等待同步，避免整块空间消失。
+        const ph = document.createElement('div');
+        ph.className = 'lr-rb lr-wait';
+        ph.style.cssText =
+          'width:100%;padding:22px 24px;background:#162036;border:1px solid #334155;border-radius:10px;color:#a8b7cc;font-size:16px;line-height:1.8';
+        ph.textContent =
+          '本周比赛尚未开始。比赛结束后并完成数据同步后，这里会自动加载首发球员红黑榜数据。';
+        body.appendChild(sec(rbTitle, ph));
+      }
+      // 4) 各对局 PBP 曲线 + 逐槽位对决（标题用球队图标+比分，替代"对局 #97"）
+      const ids = Array.from(document.querySelectorAll('#matches .match-card')).map((c) =>
+        Number(/** @type {HTMLElement} */ (c).dataset.match)
+      );
+      for (const id of ids) {
+        const m = matches.find((x) => x.id === id);
+        if (!m) continue;
+        const h = byId(m.sides.home.teamId),
+          a = m.sides.away && byId(m.sides.away.teamId);
+        const s = document.createElement('div');
+        // 标题：客队图标 客队分 vs 主队分 主队图标
+        const scoreOf = (side) =>
+          m.sides[side]?.points != null ? Number(m.sides[side].points).toFixed(1) : '—';
+        const logoImg = (t) =>
+          t?.logo
+            ? `<img class="lr-mlogo" src="${t.logo}" alt="${t.abbrev || ''}" width="34" height="34">`
+            : `<span class="lr-mlogo-ph">${(t?.abbrev || '').slice(0, 2)}</span>`;
+        const title = document.createElement('h2');
+        title.className = 'lr-match-title';
+        title.innerHTML = `<span class="lr-side">${logoImg(a)}<b>${esc(a?.name || '客队')}</b></span><span class="lr-score">${scoreOf('away')} <i>vs</i> ${scoreOf('home')}</span><span class="lr-side"><b>${esc(h?.name || '主队')}</b>${logoImg(h)}</span>`;
+        s.appendChild(title);
+        const disp = JFFLPbpChart.displayMatch(m, league);
+        const pbpHtml = JFFLPbpChart.render(disp, stamp);
+        if (pbpHtml) {
+          const hd = document.createElement('div');
+          hd.innerHTML = pbpHtml;
+          const el = /** @type {HTMLElement | null} */ (hd.firstElementChild);
+          if (el) {
+            el.hidden = false;
+            el.querySelectorAll('details').forEach((d) => {
+              d.open = true;
+              const sm = d.querySelector(':scope > summary');
+              if (sm) sm.textContent = '关键胜率跃变事件（完整记录）';
+            });
+            s.appendChild(el);
+          }
+        } else {
+          // 无逐档曲线时保留该对局的空间，写明等待同步。
+          const hd = document.createElement('div');
+          hd.innerHTML = JFFLPbpChart.placeholder();
+          const el = /** @type {HTMLElement | null} */ (hd.firstElementChild);
+          if (el) {
+            el.hidden = false;
+            s.appendChild(el);
+          }
+        }
+        const sdHtml = slotDuel(h, a);
+        if (sdHtml) {
+          const hd = document.createElement('div');
+          hd.innerHTML = sdHtml;
+          const el = /** @type {HTMLElement | null} */ (hd.firstElementChild);
+          if (el) {
+            el.hidden = false;
+            s.appendChild(el);
+          }
+        }
+        body.appendChild(s);
+      }
+      // 表尾：官网二维码，扫码直达 https://jumangfantasyfootball.cn/
+      const footer = document.createElement('div');
+      footer.className = 'lr-footer';
+      footer.innerHTML = `<img class="lr-footer-qr" src="assets/jffl-qrcode.png" alt="巨蟒范特西官网二维码"><div class="lr-footer-copy"><strong>扫码访问巨蟒范特西官网</strong><span>jumangfantasyfootball.cn</span></div>`;
+      body.appendChild(footer);
+      document.body.appendChild(body);
+      // —— 注入压缩样式（只在长图副本内生效，不改原页面）——
+      const style = document.createElement('style');
+      style.textContent = `
       /* 整图 margin：内容等比缩小，四周留边 */
       #lr-page{width:${CAPTURE_W}px;padding:${MARGIN}px;box-sizing:border-box}
       /* 表头：上方「每周战报」大标题 + 具体周次，下方品牌行；表头与积分榜之间留明确间隙 */
@@ -213,50 +309,84 @@ async function main() {
       #lr-page .pbpx-events-wrap>summary{font-size:11px;color:#94a3b8;margin-top:8px}
       #lr-page .pbpx-events li>div>span{display:block}
     `;
-    body.appendChild(style);
-    // —— 删除每组的 Bench 和 IR ——
-    body.querySelectorAll('.sd-group').forEach(g => {
-      const t = g.querySelector('.sd-group-title')?.textContent || '';
-      if (/Bench|IR|替补|伤病/.test(t)) g.remove();
-    });
-    // —— 积分榜：保留完整 8 列（含"当前席位"列）。
-    //    旧实现在这里把最后一列整个 remove 掉，导致长图积分榜缺"当前席位"列；
-    //    现在按用户要求只隐藏该列的第二行小字（红笔划掉的"季后赛资格已锁定"等），
-    //    由上方 CSS `td.seat-cell small{display:none}` 控制，列宽由 CSS 的 nth-child(8) 分配。 ——
-    return { h: Math.ceil(body.getBoundingClientRect().height), blocks: body.children.length, imgs: body.querySelectorAll('img').length };
-  }, CAPTURE_W, MARGIN);
+      body.appendChild(style);
+      // —— 删除每组的 Bench 和 IR ——
+      body.querySelectorAll('.sd-group').forEach((g) => {
+        const t = g.querySelector('.sd-group-title')?.textContent || '';
+        if (/Bench|IR|替补|伤病/.test(t)) g.remove();
+      });
+      // —— 积分榜：保留完整 8 列（含"当前席位"列）。
+      //    旧实现在这里把最后一列整个 remove 掉，导致长图积分榜缺"当前席位"列；
+      //    现在按用户要求只隐藏该列的第二行小字（红笔划掉的"季后赛资格已锁定"等），
+      //    由上方 CSS `td.seat-cell small{display:none}` 控制，列宽由 CSS 的 nth-child(8) 分配。 ——
+      return {
+        h: Math.ceil(body.getBoundingClientRect().height),
+        blocks: body.children.length,
+        imgs: body.querySelectorAll('img').length,
+      };
+    },
+    CAPTURE_W,
+    MARGIN
+  );
   console.log('构建完成:', JSON.stringify(info));
 
   // 2. 等图片/字体（最多 12s 兜底，不阻塞截图）
   await page.evaluate(async () => {
-    const imgs = Array.from(document.querySelectorAll('#lr-page img'));
+    const imgs = /** @type {HTMLImageElement[]} */ (
+      Array.from(document.querySelectorAll('#lr-page img'))
+    );
     await Promise.race([
-      Promise.all(imgs.map(i => new Promise(r => { if (i.complete && i.naturalWidth) return r(); i.onload = i.onerror = r; }))),
-      new Promise(r => setTimeout(r, 12000)),
+      Promise.all(
+        imgs.map(
+          (i) =>
+            new Promise((r) => {
+              if (i.complete && i.naturalWidth) return r();
+              i.onload = i.onerror = r;
+            })
+        )
+      ),
+      new Promise((r) => setTimeout(r, 12000)),
     ]);
-    if (document.fonts?.ready) await Promise.race([document.fonts.ready, new Promise(r => setTimeout(r, 3000))]);
+    if (document.fonts?.ready)
+      await Promise.race([document.fonts.ready, new Promise((r) => setTimeout(r, 3000))]);
   });
-  await new Promise(r => setTimeout(r, 500));
+  await new Promise((r) => setTimeout(r, 500));
 
   // 3. 逐块 CDP 原生截图
-  const totalH = info.h, chunks = []; let y = 0;
+  const totalH = info.h,
+    chunks = [];
+  let y = 0;
   while (y < totalH) {
     const h = Math.min(CHUNK_CSS, totalH - y);
-    const buf = await page.screenshot({ clip: { x: 0, y, width: CAPTURE_W, height: h }, captureBeyondViewport: true });
-    chunks.push(buf); y += h;
+    const buf = await page.screenshot({
+      clip: { x: 0, y, width: CAPTURE_W, height: h },
+      captureBeyondViewport: true,
+    });
+    chunks.push(buf);
+    y += h;
     console.log('截图 y=' + y + ' (' + chunks.length + '块)');
   }
 
   // 4. sharp 拼接
-  const composite = []; let off = 0;
+  const composite = [];
+  let off = 0;
   for (const buf of chunks) {
-    const meta = await sharp(buf).metadata();
-    composite.push({ input: buf, top: off, left: 0 }); off += meta.height;
+    const input = Buffer.from(buf);
+    const meta = await sharp(input).metadata();
+    composite.push({ input, top: off, left: 0 });
+    off += meta.height;
   }
   const outW = CAPTURE_W * SCALE;
-  await sharp({ create: { width: outW, height: off, channels: 3, background: { r: 15, g: 23, b: 42 } } })
-    .composite(composite).png().toFile(OUT);
+  await sharp({
+    create: { width: outW, height: off, channels: 3, background: { r: 15, g: 23, b: 42 } },
+  })
+    .composite(composite)
+    .png()
+    .toFile(OUT);
   console.log('完成:', OUT, outW + 'x' + off);
   await browser.close();
 }
-main().catch(e => { console.error('生成失败:', e.message); process.exit(1); });
+main().catch((e) => {
+  console.error('生成失败:', e.message);
+  process.exit(1);
+});

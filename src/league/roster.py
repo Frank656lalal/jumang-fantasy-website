@@ -1,0 +1,172 @@
+"""球队阵容解析、得分分块提取与数值规范化工具。"""
+
+from __future__ import annotations
+
+import copy
+
+from src.common.constants import (
+    BENCH_SLOTS,
+    INJURY_MAP,
+    IR_SLOTS,
+    POSITION_MAP,
+    PRO_TEAM,
+    PROJ_EPSILON,
+    SLOT_MAP,
+)
+
+
+def round2(v):
+    if isinstance(v, bool) or not isinstance(v, (int, float)):
+        return v
+    r = round(float(v), 2)
+    return int(r) if r == int(r) else r
+
+
+def round10(v):
+    if isinstance(v, bool) or not isinstance(v, (int, float)):
+        return v
+    r = round(float(v), 10)
+    return int(r) if r == int(r) else r
+
+
+def canon(value):
+    """规范化后用于比较：dict 按 key 排序，float 收敛到 9 位，整数值转 int。"""
+    if isinstance(value, dict):
+        return {k: canon(v) for k, v in sorted(value.items())}
+    if isinstance(value, list):
+        return [canon(x) for x in value]
+    if isinstance(value, float):
+        r = round(value, 9)
+        return int(r) if r == int(r) else r
+    return value
+
+
+def pick_stat(player, week, source):
+    """取指定来源（0=实际 / 1=预测）的单周分块。"""
+    for st in player.get("stats") or []:
+        if (
+            st.get("scoringPeriodId") == week
+            and st.get("statSourceId") == source
+            and st.get("statSplitTypeId") == 1
+        ):
+            return st
+    return None
+
+
+def clean_contributions(applied):
+    if not isinstance(applied, dict):
+        return {}
+    out = {}
+    for k, v in applied.items():
+        if isinstance(v, (int, float)) and not isinstance(v, bool):
+            r = round(float(v), 2)
+            out[str(k)] = int(r) if r == int(r) else r
+    return out
+
+
+def map_injury(value):
+    if not value:
+        return None
+    return INJURY_MAP.get(value, value)
+
+
+def group_of(slot_id):
+    if slot_id in IR_SLOTS:
+        return "ir"
+    if slot_id in BENCH_SLOTS:
+        return "bench"
+    return "starter"
+
+
+def build_roster_entry(pid, entry, player, base, week, cross_week=False):
+    """用 ESPN 数据生成单个 roster 条目，缺失字段回退基线。"""
+    actual = pick_stat(player, week, 0)
+    proj = pick_stat(player, week, 1)
+    slot_id = entry.get("lineupSlotId")
+    base = base or {}
+
+    if actual:
+        points = round2(actual.get("appliedTotal"))
+        contributions = (
+            clean_contributions(actual.get("appliedStats"))
+            or base.get("scoringContributions")
+            or {}
+        )
+    else:
+        # 没有本周实际分块时，实际分必须是 null（未开赛 / 尚无实际数据）。
+        points = None
+        contributions = {}
+
+    if proj and proj.get("appliedTotal") is not None:
+        projected = round10(proj.get("appliedTotal"))
+        old = base.get("projected")
+        # 预测分只有微小波动时沿用基线，避免每次抓取都触发重建
+        if (
+            isinstance(projected, (int, float))
+            and isinstance(old, (int, float))
+            and abs(projected - old) < PROJ_EPSILON
+        ):
+            projected = old
+    else:
+        projected = base.get("projected")
+
+    injury = (
+        map_injury(player.get("injuryStatus"))
+        or map_injury(entry.get("injuryStatus"))
+        or base.get("injuryStatus")
+    )
+
+    return {
+        "id": pid,
+        "name": player.get("fullName") or base.get("name"),
+        "position": POSITION_MAP.get(player.get("defaultPositionId"), base.get("position")),
+        "nflTeam": PRO_TEAM.get(player.get("proTeamId"), base.get("nflTeam")),
+        "slotId": slot_id,
+        "slot": SLOT_MAP.get(slot_id, base.get("slot")),
+        "group": group_of(slot_id),
+        "injuryStatus": injury,
+        "points": points,
+        "projected": projected,
+        "scoringContributions": contributions,
+        "photo": (
+            base.get("photo") or "https://a.espncdn.com/i/headshots/nfl/players/full/%s.png" % pid
+        ),
+    }
+
+
+def build_roster(espn_team, baseline_team, week, cross_week=False):
+    """保持基线 roster 顺序（前端与长图依赖该顺序），ESPN 新球员追加到末尾。"""
+    entries = (espn_team.get("roster") or {}).get("entries") or []
+    parsed = []
+    for entry in entries:
+        player = (entry.get("playerPoolEntry") or {}).get("player") or {}
+        pid = player.get("id") or entry.get("playerId")
+        if pid is not None:
+            parsed.append((pid, entry, player))
+    by_id = {pid: (entry, player) for pid, entry, player in parsed}
+
+    out = []
+    seen = set()
+    for base in baseline_team.get("roster") or []:
+        pid = base.get("id")
+        if pid is None or pid in seen:
+            continue
+        seen.add(pid)
+        if pid in by_id:
+            entry, player = by_id[pid]
+            out.append(build_roster_entry(pid, entry, player, base, week, cross_week))
+        else:
+            kept = copy.deepcopy(base)
+            kept["points"] = None
+            kept["scoringContributions"] = {}
+            if group_of(kept.get("slotId")) == "starter":
+                kept["slotId"] = 20
+                kept["slot"] = SLOT_MAP.get(20, "BENCH")
+                kept["group"] = "bench"
+            out.append(kept)
+    for pid, entry, player in parsed:
+        if pid in seen:
+            continue
+        seen.add(pid)
+        out.append(build_roster_entry(pid, entry, player, {}, week, cross_week))
+    return out

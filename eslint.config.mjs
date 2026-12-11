@@ -1,0 +1,131 @@
+import js from '@eslint/js';
+import globals from 'globals';
+import eslintConfigPrettier from 'eslint-config-prettier';
+
+export default [
+  {
+    ignores: [
+      'node_modules/**',
+      '.venv/**',
+      'venv/**',
+      '_reference/**',
+      'preview-fusion/assets/**',
+      'preview-fusion/data/**',
+      'preview-fusion/_build-history/**',
+    ],
+  },
+  js.configs.recommended,
+  {
+    files: ['preview-fusion/*.cjs'],
+    languageOptions: {
+      ecmaVersion: 2022,
+      sourceType: 'commonjs',
+      globals: {
+        ...globals.node,
+      },
+    },
+    rules: {
+      'no-empty': ['error', { allowEmptyCatch: true }],
+      'no-unused-vars': [
+        'error',
+        { argsIgnorePattern: '^_', caughtErrorsIgnorePattern: '^_', varsIgnorePattern: '^_' },
+      ],
+    },
+  },
+  {
+    files: ['preview-fusion/longreport.cjs'],
+    languageOptions: {
+      globals: {
+        ...globals.browser,
+        league: 'readonly',
+        matches: 'readonly',
+        byId: 'readonly',
+        esc: 'readonly',
+        stamp: 'readonly',
+        slotDuel: 'readonly',
+        JFFLPbpChart: 'readonly',
+      },
+    },
+  },
+  {
+    files: ['preview-fusion/*.js'],
+    languageOptions: {
+      ecmaVersion: 2022,
+      sourceType: 'script',
+      globals: {
+        ...globals.browser,
+        module: 'readonly',
+        JFFLPlayoffs: 'writable',
+        JFFLSeatStatus: 'writable',
+        JFFLWeekly: 'writable',
+        JFFLPbpChart: 'writable',
+        JFFLDualSync: 'writable',
+        JFFLFusion: 'writable',
+        JFFLSkin: 'readonly',
+        JFFLSkinSet: 'readonly',
+      },
+    },
+    rules: {
+      'no-empty': ['error', { allowEmptyCatch: true }],
+      'no-unused-vars': [
+        'error',
+        { argsIgnorePattern: '^_', caughtErrorsIgnorePattern: '^_', varsIgnorePattern: '^_' },
+      ],
+    },
+  },
+  {
+    files: ['preview-fusion/app.js'],
+    languageOptions: {
+      globals: {
+        JFFLMatchCard: 'readonly',
+        JFFLWinTrend: 'readonly',
+        renderPlayoffs: 'readonly',
+      },
+    },
+  },
+  {
+    files: ['preview-fusion/playoffs.js'],
+    languageOptions: {
+      globals: {
+        league: 'readonly',
+        teams: 'readonly',
+        esc: 'readonly',
+        avatar: 'readonly',
+        manager: 'readonly',
+        byId: 'readonly',
+        fixed: 'readonly',
+        stamp: 'readonly',
+        openTeam: 'readonly',
+        images: 'readonly',
+      },
+    },
+    rules: {
+      'no-unused-vars': [
+        'error',
+        {
+          argsIgnorePattern: '^_',
+          caughtErrorsIgnorePattern: '^_',
+          varsIgnorePattern: '^(?:_|renderPlayoffs$)',
+        },
+      ],
+    },
+  },
+  {
+    files: ['tests/frontend/*.mjs'],
+    languageOptions: {
+      ecmaVersion: 2022,
+      sourceType: 'module',
+      globals: {
+        ...globals.node,
+      },
+    },
+    rules: {
+      'no-empty': ['error', { allowEmptyCatch: true }],
+      'no-unused-vars': [
+        'error',
+        { argsIgnorePattern: '^_', caughtErrorsIgnorePattern: '^_', varsIgnorePattern: '^_' },
+      ],
+    },
+  },
+  eslintConfigPrettier,
+];

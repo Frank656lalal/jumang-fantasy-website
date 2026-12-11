@@ -26,7 +26,8 @@ const crypto = require('crypto');
 const http = require('http');
 const { spawn, execFileSync } = require('child_process');
 
-const arg = (name) => process.argv.find(a => a.startsWith('--' + name + '='))?.slice(name.length + 3);
+const arg = (name) =>
+  process.argv.find((a) => a.startsWith('--' + name + '='))?.slice(name.length + 3);
 const FORCE = process.argv.includes('--force');
 const DRY = process.argv.includes('--dry-run');
 const PUBLISH_READY = process.argv.includes('--publish-ready');
@@ -42,26 +43,49 @@ const PORT = Number(arg('port')) || 8088;
 const URL = `http://localhost:${PORT}/`;
 
 const DATA_FILES = [
-  'bye-weeks.json', 'friend-report.json', 'league.json', 'matchup-history.json',
-  'pbp-manifest.json', 'pbp-seed.json', 'pbp-snapshot.json',
+  'bye-weeks.json',
+  'friend-report.json',
+  'league.json',
+  'matchup-history.json',
+  'pbp-manifest.json',
+  'pbp-seed.json',
+  'pbp-snapshot.json',
 ];
 // 前端渲染脚本/样式变化也会改变长图内容（如图标、事件排版），必须纳入指纹，
 // 否则数据未变时版本号不变，浏览器会缓存旧长图。
 const ASSET_FILES = [
-  'index.html', 'fusion.js', 'weekly-report.js', 'pbp-chart.js',
-  'skin-friend.css', 'skin-classic.css', 'style.css', 'theme.css',
+  'index.html',
+  'fusion.js',
+  'weekly-report.js',
+  'pbp-chart.js',
+  'skin-friend.css',
+  'skin-classic.css',
+  'style.css',
+  'theme.css',
   // 长图模板与表头/表尾素材变化必须触发重建，避免旧图因数据指纹未变被复用。
-  'longreport.cjs', 'assets/jffl-logo.webp', 'assets/jffl-qrcode.png',
+  'longreport.cjs',
+  'assets/jffl-logo.webp',
+  'assets/jffl-qrcode.png',
 ];
 
-function say(...a) { console.log(...a); }
-function fail(msg) { console.error('BUILD_FAIL ' + msg); process.exit(1); }
-function sha(buf) { return crypto.createHash('sha256').update(buf).digest('hex'); }
+function say(...a) {
+  console.log(...a);
+}
+function fail(msg) {
+  console.error('BUILD_FAIL ' + msg);
+  process.exit(1);
+}
+function sha(buf) {
+  return crypto.createHash('sha256').update(buf).digest('hex');
+}
 function readJson(file) {
   const p = path.join(DATA, file);
   if (!fs.existsSync(p)) fail('缺少数据文件：' + file);
-  try { return JSON.parse(fs.readFileSync(p, 'utf8')); }
-  catch (e) { fail('数据文件解析失败：' + file + ' — ' + e.message); }
+  try {
+    return JSON.parse(fs.readFileSync(p, 'utf8'));
+  } catch (e) {
+    fail('数据文件解析失败：' + file + ' — ' + e.message);
+  }
 }
 function dataFingerprint() {
   const h = crypto.createHash('sha256');
@@ -73,7 +97,10 @@ function dataFingerprint() {
   }
   for (const f of ASSET_FILES.slice().sort()) {
     const p = path.join(SITE, f);
-    if (fs.existsSync(p)) { h.update(f); h.update(fs.readFileSync(p)); }
+    if (fs.existsSync(p)) {
+      h.update(f);
+      h.update(fs.readFileSync(p));
+    }
   }
   return h.digest('hex');
 }
@@ -86,8 +113,10 @@ function validateData() {
   const hist = readJson('matchup-history.json');
   readJson('pbp-seed.json');
 
-  if (!friend || typeof friend.markdown !== 'string' || !friend.markdown.trim()) fail('friend-report.markdown 为空');
-  if (!Number.isFinite(friend.season) || !Number.isFinite(friend.week)) fail('friend-report 缺 season/week');
+  if (!friend || typeof friend.markdown !== 'string' || !friend.markdown.trim())
+    fail('friend-report.markdown 为空');
+  if (!Number.isFinite(friend.season) || !Number.isFinite(friend.week))
+    fail('friend-report 缺 season/week');
   if (!league || !Array.isArray(league.teams) || !league.teams.length) fail('league.teams 为空');
   if (!Array.isArray(league.matchups) || !league.matchups.length) fail('league.matchups 为空');
   if (!bye || typeof bye !== 'object') fail('bye-weeks 格式异常');
@@ -113,10 +142,15 @@ function guardJumpEvents() {
   const p = path.join(DATA, 'pbp-snapshot.json');
   if (!fs.existsSync(p)) fail('事件质量守卫找不到 pbp-snapshot.json');
   let snap;
-  try { snap = JSON.parse(fs.readFileSync(p, 'utf8')); }
-  catch (e) { fail('事件质量守卫解析快照失败：' + e.message); }
+  try {
+    snap = JSON.parse(fs.readFileSync(p, 'utf8'));
+  } catch (e) {
+    fail('事件质量守卫解析快照失败：' + e.message);
+  }
   const league = readJson('league.json');
-  const teams = new Map((league && Array.isArray(league.teams) ? league.teams : []).map(t => [t.id, t]));
+  const teams = new Map(
+    (league && Array.isArray(league.teams) ? league.teams : []).map((t) => [t.id, t])
+  );
   const list = Array.isArray(snap && snap.matchups) ? snap.matchups : [];
   let total = 0;
   const bad = [];
@@ -137,28 +171,49 @@ function guardJumpEvents() {
     for (const e of je) {
       total++;
       if (!e || e.category !== 'play') {
-        bad.push(`对局 ${m.id} / 节点 ${e ? e.pointIndex : '?'}（category=${e ? String(e.category) : 'null'}，${e ? String(e.label || '').slice(0, 30) : '空条目'}）`);
+        bad.push(
+          `对局 ${m.id} / 节点 ${e ? e.pointIndex : '?'}（category=${e ? String(e.category) : 'null'}，${e ? String(e.label || '').slice(0, 30) : '空条目'}）`
+        );
         continue;
       }
       const actor = typeof e.actor === 'string' ? e.actor : '';
       const last = actor.split('.').pop().trim().toLowerCase();
       // 全名匹配兼容 D/ST 这类含空格的队名（如「Eagles D/ST」），姓氏匹配覆盖普通球员。
-      const inRoster = !!last && (rosterFull.has(actor.trim().toLowerCase()) || rosterNames.some(parts => parts.includes(last)));
+      const inRoster =
+        !!last &&
+        (rosterFull.has(actor.trim().toLowerCase()) ||
+          rosterNames.some((parts) => parts.includes(last)));
       // 2026-12-09：阵容外事件(isContext=true)全部禁止——不属于本对局、不归因胜率。
       if (e.isContext === true || e.rosterSide === null || e.rosterSide === undefined)
-        bad.push(`对局 ${m.id} / 节点 ${e.pointIndex} 阵容外事件不得进入事件列表（${String(e.label || '').slice(0, 30)}）`);
+        bad.push(
+          `对局 ${m.id} / 节点 ${e.pointIndex} 阵容外事件不得进入事件列表（${String(e.label || '').slice(0, 30)}）`
+        );
       else if (!inRoster)
-        bad.push(`对局 ${m.id} / 节点 ${e.pointIndex} 事件主语「${actor || '空'}」不属于本对局任一阵容（${String(e.label || '').slice(0, 30)}）`);
+        bad.push(
+          `对局 ${m.id} / 节点 ${e.pointIndex} 事件主语「${actor || '空'}」不属于本对局任一阵容（${String(e.label || '').slice(0, 30)}）`
+        );
     }
   }
   if (bad.length)
     fail('事件质量守卫：' + bad.length + ' 项不合格，阻断构建与部署 → ' + bad.join('；'));
-  say('事件质量守卫通过：' + list.length + ' 组 / ' + total + ' 条事件均归属本对局阵容；阵容外事件已全部排除。');
+  say(
+    '事件质量守卫通过：' +
+      list.length +
+      ' 组 / ' +
+      total +
+      ' 条事件均归属本对局阵容；阵容外事件已全部排除。'
+  );
 }
 function pingServer() {
-  return new Promise(resolve => {
-    const req = http.get(URL, r => { r.resume(); resolve(r.statusCode === 200); });
-    req.setTimeout(1500, () => { req.destroy(); resolve(false); });
+  return new Promise((resolve) => {
+    const req = http.get(URL, (r) => {
+      r.resume();
+      resolve(r.statusCode === 200);
+    });
+    req.setTimeout(1500, () => {
+      req.destroy();
+      resolve(false);
+    });
     req.on('error', () => resolve(false));
   });
 }
@@ -172,7 +227,7 @@ function waitForServer(child, tries = 20) {
     for (let i = 0; i < tries; i++) {
       if (await pingServer()) return true;
       if (child && child.exitCode !== null) return false;
-      await new Promise(r => setTimeout(r, 500));
+      await new Promise((r) => setTimeout(r, 500));
     }
     return false;
   })();
@@ -188,33 +243,58 @@ function runGenerator() {
       path.join(ROOT, 'node_modules'),
     ];
     try {
-      const g = execFileSync(process.platform === 'win32' ? 'npm.cmd' : 'npm', ['root', '-g'],
-        { encoding: 'utf8', shell: process.platform === 'win32' });
+      const g = execFileSync(process.platform === 'win32' ? 'npm.cmd' : 'npm', ['root', '-g'], {
+        encoding: 'utf8',
+        shell: process.platform === 'win32',
+      });
       if (g && g.trim()) candidates.unshift(g.trim());
-    } catch (_) { /* 其余候选路径继续生效 */ }
-    const need = candidates.filter(p => fs.existsSync(p));
+    } catch (_) {
+      /* 其余候选路径继续生效 */
+    }
+    const need = candidates.filter((p) => fs.existsSync(p));
     if (need.length) env.NODE_PATH = need.join(path.delimiter);
-    const child = spawn(process.execPath, [path.join(SITE, 'longreport.cjs'), '--out=' + TMP_PNG, '--url=' + URL], {
-      cwd: SITE, env, stdio: ['ignore', 'pipe', 'pipe'],
-    });
+    const child = spawn(
+      process.execPath,
+      [path.join(SITE, 'longreport.cjs'), '--out=' + TMP_PNG, '--url=' + URL],
+      {
+        cwd: SITE,
+        env,
+        stdio: ['ignore', 'pipe', 'pipe'],
+      }
+    );
     let out = '';
-    child.stdout.on('data', d => { out += d; process.stdout.write(d); });
-    child.stderr.on('data', d => { out += d; process.stderr.write(d); });
+    child.stdout.on('data', (d) => {
+      out += d;
+      process.stdout.write(d);
+    });
+    child.stderr.on('data', (d) => {
+      out += d;
+      process.stderr.write(d);
+    });
     const timer = setTimeout(() => child.kill('SIGTERM'), 300000);
     child.on('error', reject);
-    child.on('close', code => { clearTimeout(timer); resolve({ code, out }); });
+    child.on('close', (code) => {
+      clearTimeout(timer);
+      resolve({ code, out });
+    });
   });
 }
 async function validatePng(file) {
   let sharp;
-  try { sharp = require('sharp'); }
-  catch (e) { fail('sharp 不可用：' + e.message); }
+  try {
+    sharp = require('sharp');
+  } catch (e) {
+    fail('sharp 不可用：' + e.message);
+  }
   const meta = await sharp(file).metadata();
   if (meta.format !== 'png' || meta.width !== 2040 || meta.height < 1000)
     fail('PNG 尺寸异常：' + meta.width + 'x' + meta.height);
   const bytes = fs.statSync(file).size;
   if (bytes < 1000000) fail('PNG 体积异常：' + bytes + ' 字节');
-  const { data, info } = await sharp(file).resize({ width: 120 }).raw().toBuffer({ resolveWithObject: true });
+  const { data, info } = await sharp(file)
+    .resize({ width: 120 })
+    .raw()
+    .toBuffer({ resolveWithObject: true });
   let ink = 0;
   for (let i = 0; i < data.length; i += info.channels) {
     if (data[i] > 55 || data[i + 1] > 60 || data[i + 2] > 75) ink++;
@@ -228,8 +308,11 @@ function publish(pngMeta, fp, info) {
   if (fs.existsSync(PNG)) {
     let old = 'unknown';
     if (fs.existsSync(STATE_FILE)) {
-      try { old = JSON.parse(fs.readFileSync(STATE_FILE, 'utf8')).dataFingerprint || 'unknown'; }
-      catch (_) { /* 状态文件损坏时仍可备份旧图 */ }
+      try {
+        old = JSON.parse(fs.readFileSync(STATE_FILE, 'utf8')).dataFingerprint || 'unknown';
+      } catch (_) {
+        /* 状态文件损坏时仍可备份旧图 */
+      }
     }
     const backup = path.join(HISTORY, `周报长图.${old}.png`);
     if (!fs.existsSync(backup)) fs.copyFileSync(PNG, backup);
@@ -249,10 +332,20 @@ function publish(pngMeta, fp, info) {
     allowedIds: info.allowedIds,
   };
   fs.writeFileSync(STATE_FILE, JSON.stringify(state, null, 2) + '\n');
-  fs.writeFileSync(INFO_FILE, JSON.stringify({
-    version: state.version, week: state.week, season: state.season,
-    builtAt: state.builtAt, bytes: state.bytes ?? state.pngBytes,
-  }, null, 2) + '\n');
+  fs.writeFileSync(
+    INFO_FILE,
+    JSON.stringify(
+      {
+        version: state.version,
+        week: state.week,
+        season: state.season,
+        builtAt: state.builtAt,
+        bytes: state.bytes ?? state.pngBytes,
+      },
+      null,
+      2
+    ) + '\n'
+  );
   return state;
 }
 
@@ -262,17 +355,31 @@ function preparePublish() {
   const ARCHIVE = path.join(ROOT, '_publish_archive');
   if (!fs.existsSync(ARCHIVE)) fs.mkdirSync(ARCHIVE, { recursive: true });
   const patterns = [
-    /^_probe\d*\.cjs$/, /^_test_download\d*\.cjs$/, /^_r_.*\.png$/, /^_rank_.*\.png$/,
-    /^_rb_.*\.png$/, /^_seg\d+\.png$/, /^_s\d+\.png$/, /^_chk_.*\.png$/,
-    /^_preview_.*\.png$/, /^_restored_.*\.png$/, /^_scale_test\.html$/,
-    /^_zoom_test\.html$/, /^_dl_test.*/, /^_build-history$/,
-    /^_backup_old_longreport_113\.cjs$/, /^_backup_周报长图_.*\.png$/,
-    /^_backup_before_longreport$/, /^.*\.bak_.*$/, /^.*\.baseline\.css$/,
+    /^_probe\d*\.cjs$/,
+    /^_test_download\d*\.cjs$/,
+    /^_r_.*\.png$/,
+    /^_rank_.*\.png$/,
+    /^_rb_.*\.png$/,
+    /^_seg\d+\.png$/,
+    /^_s\d+\.png$/,
+    /^_chk_.*\.png$/,
+    /^_preview_.*\.png$/,
+    /^_restored_.*\.png$/,
+    /^_scale_test\.html$/,
+    /^_zoom_test\.html$/,
+    /^_dl_test.*/,
+    /^_build-history$/,
+    /^_backup_old_longreport_113\.cjs$/,
+    /^_backup_周报长图_.*\.png$/,
+    /^_backup_before_longreport$/,
+    /^.*\.bak_.*$/,
+    /^.*\.baseline\.css$/,
   ];
   const moved = [];
   for (const name of fs.readdirSync(SITE)) {
-    if (!patterns.some(re => re.test(name))) continue;
-    const src = path.join(SITE, name), dst = path.join(ARCHIVE, name);
+    if (!patterns.some((re) => re.test(name))) continue;
+    const src = path.join(SITE, name),
+      dst = path.join(ARCHIVE, name);
     if (fs.existsSync(dst)) {
       let i = 2;
       while (fs.existsSync(path.join(ARCHIVE, name + '.' + i))) i++;
@@ -290,11 +397,26 @@ function preparePublish() {
   if (PUBLISH_READY) {
     const moved = preparePublish();
     const remain = fs.readdirSync(SITE);
-    const need = ['index.html', 'weekly-report.js', 'longreport.cjs', 'build-long.cjs',
-                  '周报长图.png', 'build-info.json', '.build-state.json', 'assets', 'data'];
-    const missing = need.filter(f => !remain.includes(f));
+    const need = [
+      'index.html',
+      'weekly-report.js',
+      'longreport.cjs',
+      'build-long.cjs',
+      '周报长图.png',
+      'build-info.json',
+      '.build-state.json',
+      'assets',
+      'data',
+    ];
+    const missing = need.filter((f) => !remain.includes(f));
     if (missing.length) fail('发布整理后缺少必需文件：' + missing.join(', '));
-    say('PUBLISH_READY 归档 ' + moved.length + ' 项临时文件；站点目录保留 ' + remain.length + ' 项必需内容。');
+    say(
+      'PUBLISH_READY 归档 ' +
+        moved.length +
+        ' 项临时文件；站点目录保留 ' +
+        remain.length +
+        ' 项必需内容。'
+    );
     return;
   }
   const fp = dataFingerprint();
@@ -305,9 +427,20 @@ function preparePublish() {
     return;
   }
   const info = validateData();
-  say('数据校验通过：season=' + info.season + ' week=' + info.week +
-      ' 曲线组=' + info.allowedIds.join(',') + ' 指纹=' + fp.slice(0, 12));
-  if (DRY) { say('DRY_RUN 构建将被触发（--dry-run 未执行生成）。'); return; }
+  say(
+    '数据校验通过：season=' +
+      info.season +
+      ' week=' +
+      info.week +
+      ' 曲线组=' +
+      info.allowedIds.join(',') +
+      ' 指纹=' +
+      fp.slice(0, 12)
+  );
+  if (DRY) {
+    say('DRY_RUN 构建将被触发（--dry-run 未执行生成）。');
+    return;
+  }
 
   let server = null;
   if (!(await pingServer())) {
@@ -322,10 +455,21 @@ function preparePublish() {
     if (res.code !== 0) fail('生成器退出码 ' + res.code);
     const pngMeta = await validatePng(TMP_PNG);
     const state = publish(pngMeta, fp, info);
-    say('BUILT v=' + state.version + ' ' + state.width + 'x' + state.height +
-        ' ' + state.pngBytes + ' bytes 非背景像素=' + (pngMeta.inkRatio * 100).toFixed(1) + '%');
+    say(
+      'BUILT v=' +
+        state.version +
+        ' ' +
+        state.width +
+        'x' +
+        state.height +
+        ' ' +
+        state.pngBytes +
+        ' bytes 非背景像素=' +
+        (pngMeta.inkRatio * 100).toFixed(1) +
+        '%'
+    );
     say('发布完成：' + PNG);
   } finally {
     if (server && server.exitCode === null) server.kill();
   }
-})().catch(e => fail(e && e.stack ? e.stack : String(e)));
+})().catch((e) => fail(e && e.stack ? e.stack : String(e)));

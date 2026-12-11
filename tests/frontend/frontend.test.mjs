@@ -1,0 +1,286 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import { createRequire } from 'node:module';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const require = createRequire(import.meta.url);
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const REPO_ROOT = path.resolve(__dirname, '../..');
+const SITE_DIR = path.join(REPO_ROOT, 'preview-fusion');
+const DATA_DIR = path.join(SITE_DIR, 'data');
+
+const SeatStatus = require('../../preview-fusion/seat-status.js');
+const Weekly = require('../../preview-fusion/weekly-report.js');
+const Fusion = require('../../preview-fusion/fusion.js');
+const DualSync = require('../../preview-fusion/dual-sync.js');
+require('../../preview-fusion/pbp-chart.js');
+const PbpChart = globalThis.JFFLPbpChart;
+
+const stamp = (v) => String(v || '');
+
+test('seat-status classifies clinched, relegation, eliminated, odds tiers, and unavailable', () => {
+  assert.equal(
+    SeatStatus.classify({ rank: 1, qualification: { divisionClinched: true } }).tone,
+    'champion'
+  );
+  assert.equal(
+    SeatStatus.classify({ rank: 5, qualification: { playoffClinched: true } }).tone,
+    'clinched'
+  );
+
+  const relProg = SeatStatus.classify(
+    { rank: 14, qualification: { eliminated: true }, playoffOdds: 0 },
+    { regularSeasonComplete: false }
+  );
+  assert.equal(relProg.label, '暂列保级区');
+  assert.equal(relProg.tone, 'relegation');
+
+  const relFinal = SeatStatus.classify(
+    { rank: 14, qualification: { eliminated: true }, playoffOdds: 0 },
+    { regularSeasonComplete: true }
+  );
+  assert.equal(relFinal.label, '进入保级赛');
+
+  const bubble = SeatStatus.classify(
+    { rank: 12, qualification: {}, playoffOdds: 0.05 },
+    { regularSeasonComplete: false }
+  );
+  assert.equal(bubble.label, '保级线边缘');
+
+  assert.equal(
+    SeatStatus.classify({ rank: 10, qualification: { eliminated: true }, playoffOdds: 0 }).tone,
+    'eliminated'
+  );
+  assert.equal(SeatStatus.classify({ rank: 2, playoffOdds: 0.97 }).tone, 'secure');
+  assert.equal(SeatStatus.classify({ rank: 4, playoffOdds: 0.85 }).tone, 'favorite');
+  assert.equal(SeatStatus.classify({ rank: 7, playoffOdds: 0.55 }).tone, 'battle');
+  assert.equal(SeatStatus.classify({ rank: 9, playoffOdds: 0.2 }).tone, 'chase');
+  assert.equal(SeatStatus.classify({ rank: 11, playoffOdds: 0.05 }).tone, 'longshot');
+  assert.equal(SeatStatus.classify({ rank: 6, playoffOdds: null }).tone, 'neutral');
+});
+
+test('weekly-report inline sanitizes scripts/urls and renders markdown tables', () => {
+  const html = Weekly.inline(
+    '**Star** `QB` <script>alert(1)</script> ![bf](assets/teams/10.jpg) ![bad](javascript:alert(1)) ![cred](https://u:p@example.com/a.png) <span style="color: #4ade80">+5.0</span>'
+  );
+  assert.match(html, /<strong>Star<\/strong>/);
+  assert.match(html, /<code>QB<\/code>/);
+  assert.doesNotMatch(html, /<script>/);
+  assert.match(html, /&lt;script&gt;alert\(1\)&lt;\/script&gt;/);
+  assert.match(html, /src="assets\/teams\/10\.jpg"/);
+  assert.doesNotMatch(html, /<img[^>]*javascript:/);
+  assert.doesNotMatch(html, /u:p@example\.com/);
+  assert.match(html, /class="weekly-positive"/);
+
+  const md = [
+    '<!-- POSTER_CUT_OFF -->',
+    '## 3. 红黑榜',
+    '| 排名 | 球员 |',
+    '| :--- | :--- |',
+    '| #1 | **Player A** |',
+    '> 备注',
+    '---',
+  ].join('\n');
+  const rendered = Weekly.render(md);
+  assert.doesNotMatch(rendered, /POSTER_CUT_OFF/);
+  assert.match(rendered, /<h3>红黑榜<\/h3>/);
+  assert.match(rendered, /<table><thead><tr><th scope="col">排名<\/th>/);
+  assert.match(rendered, /<blockquote>备注<\/blockquote>/);
+  assert.match(rendered, /<hr>/);
+
+  assert.ok(
+    Weekly.valid(
+      {
+        season: 2026,
+        week: 14,
+        markdown: '# ok',
+        source: 'sync',
+        sourceAsOf: '2026-12-11T00:00:00Z',
+        computedAt: '2026-12-11T00:00:00Z',
+      },
+      2026,
+      14
+    )
+  );
+  assert.equal(Weekly.valid({ season: 2026, week: 13 }, 2026, 14), false);
+});
+
+test('fusion safeCurve validates curve invariants and preserves raw points', () => {
+  const validCurve = {
+    computedAt: '2026-12-11T07:00:00Z',
+    source: 'pbp_export',
+    checkpoint: 'B',
+    points: [
+      { t: 0, homeScore: 0, awayScore: 0, homeProb: 0.5, awayProb: 0.5, isKeyPlay: false },
+      { t: 0.25, homeScore: 7, awayScore: 3, homeProb: 0.65, awayProb: 0.35, isKeyPlay: true },
+    ],
+    windows: [
+      {
+        label: 'TNF',
+        x0: 0,
+        x1: 0.25,
+        awayScore: 3,
+        homeScore: 7,
+        awayStarters: 1,
+        homeStarters: 2,
+        pending: false,
+        live: false,
+      },
+    ],
+  };
+
+  const checked = Fusion.safeCurve(validCurve);
+  assert.ok(checked);
+  assert.equal(checked.points, validCurve.points);
+  assert.equal(checked.windows.length, 1);
+
+  // Probabilities not summing to 1 -> rejected
+  assert.equal(
+    Fusion.safeCurve({
+      ...validCurve,
+      points: [
+        { t: 0, homeScore: 0, awayScore: 0, homeProb: 0.7, awayProb: 0.7, isKeyPlay: false },
+        validCurve.points[1],
+      ],
+    }),
+    null
+  );
+
+  // Invalid windows stripped without discarding valid points
+  const stripped = Fusion.safeCurve({
+    ...validCurve,
+    windows: [{ label: 'bad', x0: 0.5, x1: 0.2 }],
+  });
+  assert.ok(stripped);
+  assert.equal('windows' in stripped, false);
+
+  const badge = Fusion.advancement(
+    {
+      rank: 14,
+      advancement: {
+        tier: 4,
+        label: '季后赛区',
+        probability: 0.82,
+        computedAt: '2026-12-11T07:00:00Z',
+        source: 'model',
+      },
+    },
+    stamp
+  );
+  assert.match(badge, /季后赛区/);
+  assert.match(badge, /暂列保级区/);
+  assert.equal(Fusion.advancement({ rank: 1, advancement: { tier: 99 } }, stamp), '');
+});
+
+test('dual-sync exposes 6-checkpoint schedule and computes curve ages', () => {
+  assert.equal(DualSync.schedule.length, 6);
+  assert.deepEqual(
+    DualSync.schedule.map((r) => r[0]),
+    ['A', 'B', 'C', 'D', 'E', 'F']
+  );
+
+  const ageSummary = DualSync.ages({
+    matchups: [
+      {
+        pbpCurve: {
+          computedAt: '2026-12-11T06:00:00.000Z',
+          source: 'pbp',
+          checkpoint: 'B',
+          points: [
+            { t: 0, homeScore: 0, awayScore: 0, homeProb: 0.5, awayProb: 0.5, isKeyPlay: false },
+            { t: 0.2, homeScore: 10, awayScore: 4, homeProb: 0.6, awayProb: 0.4, isKeyPlay: false },
+          ],
+        },
+      },
+      {
+        pbpCurve: {
+          computedAt: '2026-12-11T08:00:00.000Z',
+          source: 'pbp',
+          checkpoint: 'C',
+          points: [
+            { t: 0, homeScore: 0, awayScore: 0, homeProb: 0.5, awayProb: 0.5, isKeyPlay: false },
+            {
+              t: 0.4,
+              homeScore: 12,
+              awayScore: 14,
+              homeProb: 0.45,
+              awayProb: 0.55,
+              isKeyPlay: true,
+            },
+          ],
+        },
+      },
+    ],
+  });
+  assert.equal(ageSummary.count, 2);
+  assert.equal(ageSummary.oldest, '2026-12-11T06:00:00.000Z');
+  assert.equal(ageSummary.newest, '2026-12-11T08:00:00.000Z');
+  assert.deepEqual(ageSummary.checkpoints, ['B', 'C']);
+});
+
+test('pbp-chart legacy.render generates SVG and placeholder renders safely', () => {
+  assert.match(PbpChart.placeholder(), /等待比赛与数据同步/);
+  assert.equal(PbpChart.legacy.render({ id: 105, pbpCurve: null }, stamp), '');
+
+  const svgHtml = PbpChart.legacy.render(
+    {
+      id: 105,
+      pbpCurve: {
+        source: 'pbp_export',
+        computedAt: '2026-12-11T07:00:00Z',
+        checkpoint: 'B',
+        windows: [
+          {
+            label: 'TNF',
+            x0: 0,
+            x1: 0.25,
+            awayScore: 10,
+            homeScore: 14,
+            awayStarters: 1,
+            homeStarters: 2,
+            pending: false,
+            live: false,
+          },
+        ],
+        points: [
+          { t: 0, homeScore: 0, awayScore: 0, homeProb: 0.5, awayProb: 0.5, isKeyPlay: false },
+          { t: 0.25, homeScore: 14, awayScore: 10, homeProb: 0.6, awayProb: 0.4, isKeyPlay: true },
+        ],
+        keyPlays: [
+          {
+            seq: 1,
+            t: 0.25,
+            awayProb: 0.4,
+            deltaAwayProb: -0.1,
+            points: 6.0,
+            window: 'TNF',
+            label: 'TD',
+            nflGame: 'DAL @ DET',
+            beneficiary: 'home',
+            mvp: true,
+          },
+        ],
+      },
+    },
+    stamp
+  );
+  assert.match(svgHtml, /<svg viewBox="0 0 1120 282"/);
+  assert.match(svgHtml, /TNF \(1v2\)/);
+  assert.match(svgHtml, /DAL @ DET/);
+});
+
+test('repository data snapshot and manifest integrity regression check', () => {
+  const league = JSON.parse(fs.readFileSync(path.join(DATA_DIR, 'league.json'), 'utf8'));
+  const manifest = JSON.parse(fs.readFileSync(path.join(DATA_DIR, 'pbp-manifest.json'), 'utf8'));
+  const snapBytes = fs.readFileSync(path.join(DATA_DIR, 'pbp-snapshot.json'));
+  const snapSha = crypto.createHash('sha256').update(snapBytes).digest('hex');
+  const report = JSON.parse(fs.readFileSync(path.join(DATA_DIR, 'friend-report.json'), 'utf8'));
+
+  assert.equal(league.teams.length, 16);
+  assert.equal(league.matchups.length, 8);
+  assert.equal(manifest.snapshotSha256, snapSha);
+  assert.ok(Weekly.valid(report, report.season, report.week));
+});
