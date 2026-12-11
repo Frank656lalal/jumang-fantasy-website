@@ -21,12 +21,21 @@ JFFL-Fantasy-Web/
 │   ├── build-long.cjs           周报长图增量构建入口
 │   ├── longreport.cjs           长图 DOM 渲染模板
 │   └── 周报长图.png             成品长图
-├── fetch_espn_auto.py           ESPN 六检查点抓取（凭据只从环境变量读取）
-├── build_league_from_raw.py     把 ESPN 原始响应转换为 league.json
-├── odds_model.py                季后赛概率与预计战绩模型
-├── pbp_refresh.py               NFLverse parquet → PBP 快照编排
-├── release_check.py             发布前一致性校验
-├── _pack_deploy.py              生成腾讯云部署 zip
+├── config/                      集中业务配置
+│   └── league.json              联盟默认参数、6 检查点时间表与赛制常量
+├── src/                         按单一职责拆分的 Python 核心模块
+│   ├── common/                  共享常量、配置/.env 加载、原子 IO 与协议输出
+│   ├── espn/                    ESPN 抓取、检查点窗口、凭据体检与归档
+│   ├── league/                  league.json 构建、比分对账、diff、红黑榜与放行 CLI
+│   ├── models/                  季后赛概率与种子枚举模型
+│   ├── pbp/                     nflverse parquet 缓存、基线重建与 PBP 刷新编排
+│   └── deploy/                  腾讯云静态部署 zip 打包与凭据防泄露校验
+├── fetch_espn_auto.py           ESPN 抓取入口（兼容薄壳 → src/espn/）
+├── build_league_from_raw.py     league.json 转换入口（兼容薄壳 → src/league/）
+├── odds_model.py                概率模型入口（兼容薄壳 → src/models/）
+├── pbp_refresh.py               PBP 刷新入口（兼容薄壳 → src/pbp/）
+├── release_check.py             放行体检入口（兼容薄壳 → src/league/）
+├── _pack_deploy.py              部署打包入口（兼容薄壳 → src/deploy/）
 ├── _s5_check/pbp_export.py      NFLverse parquet → 胜率曲线的确定性导出器
 ├── tests/                       离线单元测试与回归套件（Python unittest + Node test）
 ├── espn_raw/                    ESPN 原始响应存档（最近一次）
@@ -166,8 +175,9 @@ npm run check:all
 - [x] **Task 2：离线回归测试与自动化门禁**
   - 基于脱敏离线 fixture 补齐 `fetch_espn_auto`、`release_check`、`build_league_from_raw`、`odds_model`、`_pack_deploy`（Python `unittest`）与 `seat-status`、`weekly-report`、`fusion`、`dual-sync`、`pbp-chart` 及数据快照校验（Node `node --test`）
   - 接入 `npm run test:py` / `npm run test:js` 并纳入 `npm run check:all` 一键提交前门禁
-- [ ] **Task 3：共享核心抽离与模块分层**
-  - 抽取公共工具（原子写盘、配置加载、槽位/位置映射、`SYNC_RESULT` 结构化输出），消除 `build_league_from_raw.py` 与 `pbp_refresh.py` 的重复逻辑
-  - 保持根目录 CLI 入口、参数、退出码与输出契约 100% 兼容
+- [x] **Task 3：共享核心抽离与模块分层**
+  - 集中业务配置至 `config/league.json`（默认联盟参数、6 检查点时间表与赛制常量）
+  - 按最小可测试单元将 6 个根目录大脚本拆分为 `src/common/`、`src/espn/`、`src/league/`、`src/models/`、`src/pbp/`、`src/deploy/`，消除重复常量、原子写盘、`.env` 加载与协议输出逻辑
+  - 根目录保留薄壳兼容入口，保证现有 CLI 参数、退出码、`SYNC_RESULT` / `RELEASE_RESULT` JSON 契约与 Windows / WorkBuddy 调用 100% 兼容，并补齐 `src/common` 与 `src/pbp` 离线单测
 - [ ] **Task 4：Linux / 容器化部署与自动化调度就绪**
   - 提供无宿主平台绑定的统一运行入口与 Linux/容器化（Docker / Cron / CI）运行方案，支撑后续多联盟与服务化扩展

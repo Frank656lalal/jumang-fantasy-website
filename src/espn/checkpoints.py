@@ -1,0 +1,103 @@
+"""ESPN 检查点时间窗口与周次推进状态机。"""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta
+from typing import Any
+
+from src.common.config import load_league_config
+
+_CFG = load_league_config()
+
+_DEFAULT_CHECKPOINTS = [
+    ("A", "开新周", [(3, 18, 0)]),
+    ("B", "周四夜赛", [(4, 11, 55), (4, 12, 55)]),
+    ("C", "周日下午场", [(0, 8, 45), (0, 9, 45)]),
+    ("D", "周日夜赛", [(0, 12, 30), (0, 13, 30)]),
+    ("E", "周一夜赛", [(1, 12, 30), (1, 13, 30)]),
+    ("F", "全周收官", [(1, 20, 0)]),
+]
+
+CHECKPOINTS: list[tuple[str, str, list[tuple[int, int, int]]]] = (
+    [
+        (
+            item["tag"],
+            item["label"],
+            [(int(t[0]), int(t[1]), int(t[2])) for t in item["times"]],
+        )
+        for item in _CFG["checkpoints"]
+    ]
+    if _CFG.get("checkpoints")
+    else _DEFAULT_CHECKPOINTS
+)
+
+WINDOW_BEFORE = timedelta(minutes=int(_CFG.get("checkpointWindowBeforeMinutes", 15)))
+WINDOW_AFTER = timedelta(minutes=int(_CFG.get("checkpointWindowAfterMinutes", 180)))
+
+
+def find_checkpoint(now_local: datetime):
+    """返回 (标签, 内容, 目标时间) 或 None。
+
+    以「本周 / 上周 / 下周」三个偏移各检查一次，保证跨周也能命中。
+    """
+    best = None
+    for tag, label, times in CHECKPOINTS:
+        for weekday, hh, mm in times:
+            for shift in (-7, 0, 7):
+                days = (weekday - now_local.weekday()) + shift
+                target = (now_local + timedelta(days=days)).replace(
+                    hour=hh, minute=mm, second=0, microsecond=0
+                )
+                if target - WINDOW_BEFORE <= now_local <= target + WINDOW_AFTER:
+                    dist = abs((now_local - target).total_seconds())
+                    if best is None or dist < best[3]:
+                        best = (tag, label, target, dist)
+    if best is None:
+        return None
+    return best[0], best[1], best[2]
+
+
+def next_checkpoint(now_local: datetime):
+    """窗口外时给出下一次检查点，便于日志与调度排障。"""
+    candidates = []
+    for tag, label, times in CHECKPOINTS:
+        for weekday, hh, mm in times:
+            for shift in (0, 7):
+                days = (weekday - now_local.weekday()) + shift
+                target = (now_local + timedelta(days=days)).replace(
+                    hour=hh, minute=mm, second=0, microsecond=0
+                )
+                if target > now_local:
+                    candidates.append((target, tag, label))
+    if not candidates:
+        return None
+    candidates.sort(key=lambda x: x[0])
+    target, tag, label = candidates[0]
+    return tag, label, target
+
+
+def resolve_week(
+    baseline: dict[str, Any],
+    checkpoint_tag: str | None = None,
+    explicit: int | None = None,
+) -> int:
+    """决定本轮要处理的对局周。
+
+    规则（只用 league.json 自身状态，不猜 ESPN 的切周时机）：
+      - 检查点 F 是「本周收官」，永远处理 week 那一周；F 重跑应得 NO_CHANGE，
+        绝不能因为 ESPN 已切周就把刚收官的周报顶掉；
+      - 其余检查点：上周已收官（phase=closed）或 A（开新周）→ 推进到 matchupPeriod；
+      - 本周未收官（phase=current）→ 继续用 week，避免 MNF 还没打完就跳周。
+    """
+    if explicit:
+        return int(explicit)
+    week = baseline.get("week")
+    mp = baseline.get("matchupPeriod")
+    if isinstance(mp, int) and mp > 0 and isinstance(week, int) and mp > week:
+        if checkpoint_tag == "F":
+            return week
+        if baseline.get("phase") == "closed" or checkpoint_tag == "A":
+            return mp
+    if isinstance(week, int) and week > 0:
+        return week
+    return int(_CFG.get("defaultWeek", 13))

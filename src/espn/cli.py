@@ -1,0 +1,342 @@
+"""ESPN 定时抓取器 CLI 主流程。"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import urllib.error
+from datetime import UTC, datetime
+from pathlib import Path
+
+from src.common.config import REPO_ROOT, load_dotenv_if_present, load_league_config
+from src.common.constants import BJT
+from src.common.io import configure_utf8_stdout
+from src.common.protocol import emit_sync, redact, say
+from src.espn.archive import archive_payload
+from src.espn.checkpoints import find_checkpoint, next_checkpoint, resolve_week
+from src.espn.client import fetch_league_payload, fetch_scoreboard
+from src.espn.credentials import (
+    EXPECTED_SCORING_ITEMS_MIN,
+    EXPECTED_TEAMS,
+    check_credentials,
+    cookie_problem,
+    read_cookies,
+)
+from src.league.reconcile import assess_matchups, load_byes, release_summary
+
+_CFG = load_league_config()
+DEFAULT_LEAGUE_ID = int(_CFG.get("defaultLeagueId", 1669256142))
+
+
+def assess_release(root: Path, week: int, data: dict, baseline: dict) -> dict:
+    """复用转换器的判定逻辑，给出本次抓取的逐场放行结论（失败不影响抓取结果）。"""
+    try:
+        verdicts = assess_matchups(data, baseline, week, load_byes(root, week))
+        summary = release_summary(verdicts)
+        summary["detail"] = [
+            {"id": v["id"], "state": v["state"], "reasons": v["reasons"]} for v in verdicts
+        ]
+        return summary
+    except Exception as e:
+        return {"error": "%s: %s" % (type(e).__name__, e)}
+
+
+def fail(code: int, status: str, detail: str, json_only: bool, secrets=(), **extra) -> int:
+    msg = status + ": " + redact(detail, *secrets)
+    if not json_only:
+        say("[SYNC] " + msg)
+    payload = {"status": status, "detail": redact(detail, *secrets), "exitCode": code}
+    payload.update(extra)
+    emit_sync(payload)
+    return code
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(description="ESPN Fantasy 定时抓取器")
+    ap.add_argument("--root", help="项目根目录（默认脚本所在目录）")
+    ap.add_argument("--season", type=int)
+    ap.add_argument("--week", type=int)
+    ap.add_argument("--league-id", type=int)
+    ap.add_argument("--force", action="store_true", help="跳过检查点窗口判断")
+    ap.add_argument("--dry-run", action="store_true", help="只判断窗口与查公开赛程")
+    ap.add_argument(
+        "--check-credentials",
+        action="store_true",
+        help="只体检凭据状态（已读取/缺失/失效），不写数据、不输出 Cookie 值",
+    )
+    ap.add_argument("--json-only", action="store_true", help="只输出 SYNC_RESULT 一行")
+    args = ap.parse_args(argv)
+
+    configure_utf8_stdout()
+
+    root = Path(args.root).resolve() if args.root else REPO_ROOT
+    load_dotenv_if_present(root)
+    league_file = root / "preview-fusion" / "data" / "league.json"
+    baseline = {}
+    if league_file.exists():
+        try:
+            baseline = json.loads(league_file.read_text(encoding="utf-8"))
+        except Exception as e:
+            return fail(8, "IO_ERROR", "league.json 解析失败：%s" % e, args.json_only)
+
+    cfg = load_league_config(root)
+    season = args.season or baseline.get("season") or int(cfg.get("defaultSeason", 2026))
+    week = args.week or baseline.get("week") or int(cfg.get("defaultWeek", 13))
+    league_id = (
+        args.league_id
+        or baseline.get("leagueId")
+        or int(cfg.get("defaultLeagueId", DEFAULT_LEAGUE_ID))
+    )
+
+    if args.check_credentials:
+        return check_credentials(season, league_id, args.json_only)
+
+    now_bjt = datetime.now(BJT)
+    now_utc = now_bjt.astimezone(UTC)
+
+    checkpoint = find_checkpoint(now_bjt)
+    if checkpoint is None and not args.force:
+        nxt = next_checkpoint(now_bjt)
+        if not args.json_only:
+            say(
+                "[SYNC] 当前 %s 不在任何检查点窗口内，跳过且不请求 ESPN。"
+                % now_bjt.strftime("%Y-%m-%d %H:%M %a")
+            )
+            if nxt:
+                say(
+                    "[SYNC] 下一次检查点：%s %s（%s）"
+                    % (nxt[0], nxt[1], nxt[2].strftime("%Y-%m-%d %H:%M"))
+                )
+        emit_sync(
+            {
+                "status": "SKIP_OUTSIDE_WINDOW",
+                "exitCode": 0,
+                "season": season,
+                "week": week,
+                "nowBjt": now_bjt.isoformat(timespec="seconds"),
+                "nextCheckpoint": (nxt[0] if nxt else None),
+                "nextAt": (nxt[2].isoformat(timespec="minutes") if nxt else None),
+            }
+        )
+        return 0
+
+    cp_tag = checkpoint[0] if checkpoint else "MANUAL"
+    cp_label = checkpoint[1] if checkpoint else "手动触发"
+    cp_at = checkpoint[2] if checkpoint else now_bjt
+
+    week = resolve_week(baseline, cp_tag, args.week)
+    if not args.json_only:
+        say(
+            "[SYNC] 检查点 %s（%s）%s  现在 %s  目标 W%d"
+            % (
+                cp_tag,
+                cp_label,
+                cp_at.strftime("%m-%d %H:%M"),
+                now_bjt.strftime("%m-%d %H:%M"),
+                week,
+            )
+        )
+
+    board_total, board_pending, board_error = None, [], None
+    for _attempt in range(2):
+        try:
+            board_total, board_pending = fetch_scoreboard(season, week)
+            board_error = None
+            break
+        except Exception as e:
+            board_error = type(e).__name__ + ": " + str(e)
+    if not args.json_only:
+        if board_error is None and board_total is not None:
+            say(
+                "[SYNC] ESPN 公开赛程：%d/%d 场 final"
+                % (board_total - len(board_pending), board_total)
+            )
+            for g in board_pending:
+                say("[SYNC]   未完赛：" + g)
+        else:
+            say("[SYNC] 公开赛程查询失败（不阻断抓取）：" + (board_error or "未知错误"))
+
+    if args.dry_run:
+        if not args.json_only:
+            say("[SYNC] DRY_RUN：已跳过 Cookie 抓取与归档。")
+        emit_sync(
+            {
+                "status": "DRY_RUN_OK",
+                "exitCode": 0,
+                "checkpoint": cp_tag,
+                "season": season,
+                "week": week,
+                "scoreboardTotal": board_total,
+                "scoreboardPending": board_pending,
+                "scoreboardError": board_error,
+            }
+        )
+        return 0
+
+    swid, espn_s2 = read_cookies()
+    if not swid or not espn_s2:
+        return fail(
+            3,
+            "COOKIE_MISSING",
+            "缺少 ESPN_SWID / ESPN_S2；请在运行环境变量或项目根目录 .env 中设置，不要写入脚本或对话。",
+            args.json_only,
+            checkpoint=cp_tag,
+            season=season,
+            week=week,
+        )
+    problem = cookie_problem(swid, espn_s2)
+    if problem:
+        return fail(
+            3,
+            "COOKIE_INVALID",
+            problem,
+            args.json_only,
+            checkpoint=cp_tag,
+            season=season,
+            week=week,
+        )
+
+    if not args.json_only:
+        say("[SYNC] 正在请求 ESPN 联赛数据（约 1–2 分钟）...")
+    raw = b""
+    try:
+        for attempt in range(3):
+            try:
+                raw = fetch_league_payload(season, week, league_id, swid, espn_s2)
+                break
+            except urllib.error.HTTPError:
+                raise
+            except Exception as e:
+                if attempt < 2:
+                    say(
+                        "[SYNC] 联赛数据请求中断（%s），第 %d/3 次重试..."
+                        % (type(e).__name__, attempt + 2)
+                    )
+                    continue
+                raise
+    except urllib.error.HTTPError as e:
+        if e.code in (401, 403):
+            return fail(
+                4,
+                "AUTH_FAILED",
+                "HTTP %d：Cookie 无效或已过期，请重新登录 ESPN Fantasy 后更新环境变量。" % e.code,
+                args.json_only,
+                checkpoint=cp_tag,
+                season=season,
+                week=week,
+            )
+        if e.code == 404:
+            return fail(
+                5,
+                "NOT_FOUND",
+                "HTTP 404：leagueId=%s 或端点地址有误（不是 Cookie 问题）。" % league_id,
+                args.json_only,
+                checkpoint=cp_tag,
+                season=season,
+                week=week,
+            )
+        return fail(
+            6,
+            "NETWORK_ERROR",
+            "HTTP %d：%s" % (e.code, e.reason),
+            args.json_only,
+            checkpoint=cp_tag,
+            season=season,
+            week=week,
+        )
+    except Exception as e:
+        return fail(
+            6,
+            "NETWORK_ERROR",
+            "%s: %s" % (type(e).__name__, e),
+            args.json_only,
+            checkpoint=cp_tag,
+            season=season,
+            week=week,
+        )
+
+    try:
+        data = json.loads(raw.decode("utf-8"))
+    except Exception as e:
+        return fail(
+            7,
+            "INVALID_PAYLOAD",
+            "响应不是合法 JSON：%s" % e,
+            args.json_only,
+            checkpoint=cp_tag,
+            season=season,
+            week=week,
+        )
+
+    items = ((data.get("settings") or {}).get("scoringSettings") or {}).get("scoringItems") or []
+    teams = data.get("teams") or []
+    if len(items) < EXPECTED_SCORING_ITEMS_MIN or len(teams) < EXPECTED_TEAMS:
+        return fail(
+            7,
+            "INVALID_PAYLOAD",
+            "结构不符：scoringItems=%d、teams=%d（预期 ≥%d 与 %d）"
+            % (len(items), len(teams), EXPECTED_SCORING_ITEMS_MIN, EXPECTED_TEAMS),
+            args.json_only,
+            checkpoint=cp_tag,
+            season=season,
+            week=week,
+        )
+
+    try:
+        path, digest = archive_payload(root, season, week, raw, now_utc)
+    except Exception as e:
+        return fail(
+            8,
+            "IO_ERROR",
+            "归档失败：%s" % e,
+            args.json_only,
+            checkpoint=cp_tag,
+            season=season,
+            week=week,
+        )
+
+    rel = path.relative_to(root).as_posix()
+    if not args.json_only:
+        say("[SYNC] payload %.1f KB  sha256=%s" % (len(raw) / 1024, digest[:16]))
+        say("[SYNC] 已归档 " + rel)
+
+    release = assess_release(root, week, data, baseline)
+    if not args.json_only and "error" not in release:
+        say(
+            "[SYNC] 放行体检：可写 %s；部分 %s；暂不写 %s；数据不一致 %s"
+            % (
+                release.get("released"),
+                release.get("partial"),
+                release.get("kept"),
+                release.get("held"),
+            )
+        )
+        for item in release.get("detail") or []:
+            if item["state"] in ("partial", "keep", "hold"):
+                say(
+                    "[SYNC]   matchup %s → %s（%s）"
+                    % (item["id"], item["state"], "；".join(item["reasons"]))
+                )
+
+    emit_sync(
+        {
+            "status": "FETCHED",
+            "exitCode": 0,
+            "checkpoint": cp_tag,
+            "checkpointLabel": cp_label,
+            "checkpointAt": cp_at.isoformat(timespec="minutes"),
+            "season": season,
+            "week": week,
+            "leagueId": league_id,
+            "scoreboardTotal": board_total,
+            "scoreboardFinal": (None if board_total is None else board_total - len(board_pending)),
+            "scoreboardPending": board_pending,
+            "scoreboardError": board_error,
+            "payloadBytes": len(raw),
+            "payloadSha256": digest,
+            "archivedTo": rel,
+            "release": release,
+            "fetchedAt": now_utc.isoformat(timespec="seconds"),
+        }
+    )
+    return 0

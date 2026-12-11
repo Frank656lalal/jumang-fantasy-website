@@ -1,0 +1,20 @@
+{
+  "defaultLeagueId": 1669256142,
+  "defaultSeason": 2026,
+  "defaultWeek": 13,
+  "expectedTeams": 16,
+  "expectedScoringItemsMin": 10,
+  "divisions": 4,
+  "playoffTeams": 7,
+  "keepArchives": 24,
+  "checkpointWindowBeforeMinutes": 15,
+  "checkpointWindowAfterMinutes": 180,
+  "checkpoints": [
+    { "tag": "A", "label": "开新周", "times": [[3, 18, 0]] },
+    { "tag": "B", "label": "周四夜赛", "times": [[4, 11, 55], [4, 12, 55]] },
+    { "tag": "C", "label": "周日下午场", "times": [[0, 8, 45], [0, 9, 45]] },
+    { "tag": "D", "label": "周日夜赛", "times": [[0, 12, 30], [0, 13, 30]] },
+    { "tag": "E", "label": "周一夜赛", "times": [[1, 12, 30], [1, 13, 30]] },
+    { "tag": "F", "label": "全周收官", "times": [[1, 20, 0]] }
+  ]
+}
