@@ -1,25 +1,49 @@
 # 工程与 Agent 协作规范
 
-本仓库托管 JFFL 静态站（`preview-fusion/`）及其 ESPN / NFLverse 数据同步链路。所有协作者与编码 Agent 在本仓库开发时均须遵守以下规范：
+本仓库托管 JFFL 静态站（`preview-fusion/`）及其 ESPN / NFLverse 数据同步链路。所有协作者与编码 Agent（含 WorkBuddy / CodeBuddy / Antigravity 等）在本仓库开发时均须严格遵守以下规范：
 
-## 1. 跨平台优先（严禁平台与本机路径硬编码）
+## 1. 目录分层与模块归属（严禁在根目录堆代码）
+修改或新增代码时，必须按以下职责落到对应目录，**不得**把业务逻辑或业务配置堆到根目录：
+
+- `config/league.json`：集中业务配置（默认联盟 ID、赛季/周次、赛制参数、归档保留数、6 检查点时间表）。
+- `src/common/`：共享基础设施（`constants.py` 映射常量、`config.py` 配置与 `.env` 加载、`io.py` 二进制原子写盘与备份、`protocol.py` `SYNC_RESULT` / `RELEASE_RESULT` 输出与脱敏）。
+- `src/espn/`：ESPN 抓取、检查点窗口状态机、Cookie 凭据体检与 `espn_raw/` 归档。
+- `src/league/`：`league.json` 构建、阵容解析、比分/分块实证对账、diff 报告、红黑榜重算与放行体检 CLI。
+- `src/models/`：季后赛概率、分区锁定与种子枚举模型（`odds.py`）。
+- `src/pbp/`：NFLverse parquet 缓存下载、基线重建与 PBP 快照刷新编排（底层确定性导出器位于 `_s5_check/pbp_export.py`）。
+- `src/deploy/`：腾讯云部署 zip 打包与凭据防泄露校验。
+- `preview-fusion/`：静态站前端代码（`*.js` / `*.css` / `index.html`）、长图渲染（`build-long.cjs` / `longreport.cjs`）及生成的站点数据 `preview-fusion/data/`。
+- `tests/`：离线单元测试与前端回归测试（Python `unittest` + Node `tests/frontend/*.test.mjs`）。
+- **根目录兼容薄壳**：`fetch_espn_auto.py`、`build_league_from_raw.py`、`odds_model.py`、`pbp_refresh.py`、`release_check.py`、`_pack_deploy.py` 仅作兼容现有 Windows / WorkBuddy 定时命令的转发入口。**严禁**在这些薄壳或根目录新增业务逻辑或业务常量；所有实现改动必须落在 `src/` 与 `config/`。
+
+## 2. 模块化设计与最小可测试单元
+- **单一职责与文件规模**：按最小可测试功能单元拆分模块与函数，避免写出巨型单体文件（单个业务模块尽量控制在 ~300 行以内）。
+- **计算与 IO 解耦**：纯计算、状态判定、数据清洗逻辑必须独立成纯函数，与网络请求、文件读写、CLI 参数解析分离，确保可在无外网、无真实 Cookie 的条件下独立单测。
+- **禁止复制粘贴**：常量映射、配置读取、原子写盘、协议输出一律复用 `src/common/`，不得在多个模块中重复定义。
+
+## 3. 跨平台优先（严禁平台与本机路径硬编码）
 - **严禁在源码或脚本中硬编码个人或操作系统专属绝对路径**（例如 Windows 盘符 `C:\` / `D:\`、个人工作目录或固定的浏览器安装路径）。
-- 项目内路径必须基于仓库根目录、`__file__` 或 `__dirname` 相对解析，并支持通过命令行参数（`--root`、`--out`）或环境变量（`CHROME_PATH` 等）覆盖。
+- 项目内路径必须基于 `REPO_ROOT`、`__file__` 或 `__dirname` 相对解析，并支持通过命令行参数（`--root`、`--out`）或环境变量（`CHROME_PATH` 等）覆盖。
 - 可执行文件探测（如 Chrome / Chromium / Edge、Python）必须同时兼容 Linux、macOS 与 Windows，确保链路无需改代码即可在本机开发、Linux 服务器、容器或 CI 中运行。
 
-## 2. 凭据与安全隔离
+## 4. 凭据与安全隔离
 - 敏感凭据（`ESPN_SWID`、`ESPN_S2`）**只能**从进程环境变量（最高优先级）或仓库根目录被 `.gitignore` 排除的 `.env` 文件读取。
 - **严禁**打印、记录日志、落盘写入 `preview-fusion/` 数据/JS/HTML/PNG/部署包，或将真实凭据与 `.env` 提交至 Git。
 
-## 3. 显式依赖管理
-- Python 运行时依赖统一声明在根目录 `requirements.txt`（开发检查工具 `ruff`、`pyright` 声明在 `pyproject.toml` 的 `[project.optional-dependencies].dev`），Node 依赖统一声明在根目录 `package.json` 与 `package-lock.json`。
-- 核心构建与数据脚本不得依赖未在清单中声明的全局包（全局 `node_modules` 或系统全局 Python 包）。
+## 5. 语言规范、静态检查与显式依赖
+- **Python**：遵循 [pyproject.toml](pyproject.toml) 中的 `ruff`（代码检查与格式化）及 `pyright` / Pylance 静态类型检查；运行时依赖统一声明在根目录 `requirements.txt`，开发检查工具（`ruff`、`pyright`）声明在 `pyproject.toml` 的 `[project.optional-dependencies].dev`。
+- **JavaScript / CommonJS**：遵循 [eslint.config.mjs](eslint.config.mjs)（ESLint）、[.prettierrc.json](.prettierrc.json)（Prettier）及 [jsconfig.json](jsconfig.json)（TypeScript `checkJs`）类型检查；所有 Node 依赖统一声明在根目录 `package.json` 与 `package-lock.json`。
+- **禁止隐式全局依赖**：核心构建与数据脚本不得依赖未在清单中声明的全局 `node_modules` 或系统全局 Python 包。
 
-## 4. 链路契约与提交前校验
-- 保持 `fetch_espn_auto.py`、`build_league_from_raw.py`、`odds_model.py`、`pbp_refresh.py`、`release_check.py`、`preview-fusion/build-long.cjs` 等入口脚本的 CLI 参数、退出码及 `SYNC_RESULT` / `RELEASE_RESULT` JSON 输出结构稳定兼容。
-- 保持所有数据质量守卫完整（`release_check.py` / `build_league_from_raw.py` 中的对账校验、`preview-fusion/build-long.cjs` 中的 `jumpEvents` 守卫）。
-- 修改 Python 或 Node 代码后，提交前必须通过离线质量与静态检查门禁（可直接执行 `npm run check:all`）：
-  - Python：`.venv/bin/ruff check .`、`.venv/bin/ruff format --check .`、`.venv/bin/pyright`、`py_compile`
+## 6. 回归测试与提交前强制门禁
+- **同步补测**：新增或修改 `src/`、`config/`、`preview-fusion/*.js` / `*.cjs` 逻辑时，必须同步补充或更新 `tests/` 下对应的离线单元测试（零联网、零真实 Cookie、使用临时目录隔离）。
+- **契约与守卫不可破坏**：保持上述 6 个入口脚本的 CLI 参数、退出码、`SYNC_RESULT` / `RELEASE_RESULT` JSON 输出结构，以及所有数据质量守卫（`reconcile.py` 对账校验、`build-long.cjs` `jumpEvents` 守卫、`pack.py` 凭据扫描）完整。
+- **提交前必须全项跑通**（可直接执行 `npm run check:all`）：
+  - Python：`.venv/bin/ruff check .`、`.venv/bin/ruff format --check .`、`.venv/bin/pyright`
   - JS：`npm run lint:js`（ESLint）、`npm run format:js:check`（Prettier）、`npm run typecheck:js`（`tsc -p jsconfig.json --noEmit`）
+  - 离线单测：`npm run test:py`（`unittest`）、`npm run test:js`（`node --test`）
   - 链路门禁：`release_check.py --self-test`、`node preview-fusion/build-long.cjs --root=. --dry-run`
-  - 以及仓库内已接入的单元测试 / 回归测试套件。
+
+## 7. 分支协作规范（`dev` / `prod`）
+- **日常开发一律在 `dev` 分支进行**：重构、新功能开发与本地校验均提交到 `dev`，严禁直接向 `prod` 提交未验证改动。
+- **安全发版与一键回滚**：经 `npm run check:all` 验证通过后，通过 `dev → prod` Pull Request（Merge Commit）合入生产；若合入后运行异常，直接在 GitHub 对应 PR 点击 **Revert**（或 `git revert -m 1 HEAD`）立即退回上一稳定版本。
